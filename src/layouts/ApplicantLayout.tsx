@@ -1,0 +1,283 @@
+import React, { useEffect, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Award,
+  Bell,
+  ChevronDown,
+  ClipboardCheck,
+  CreditCard,
+  FileCheck2,
+  FileText,
+  IdCard,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
+  MapPin,
+  Menu,
+  X,
+} from 'lucide-react';
+import type { Notification, User } from '../data/types';
+import { authService } from '../services/authService';
+import { cycleService } from '../services/cycleService';
+import { notificationService } from '../services/notificationService';
+import { Breadcrumb } from '../components/Breadcrumb';
+import { PortalLogo } from '../components/PortalLogo';
+import { EmptyState } from '../components/EmptyState';
+import { useToast } from '../components/Toast';
+
+const APPLICANT_LINKS = [
+  { to: '/applicant/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/applicant/eligibility', label: 'Eligibility', icon: ClipboardCheck },
+  { to: '/applicant/application', label: 'Application', icon: FileText },
+  { to: '/applicant/documents', label: 'Documents', icon: FileCheck2 },
+  { to: '/applicant/payment', label: 'Payment', icon: CreditCard },
+  { to: '/applicant/status', label: 'Application Status', icon: ListChecks },
+  { to: '/applicant/admit-card', label: 'Admit Card', icon: IdCard },
+  { to: '/applicant/seat-plan', label: 'Seat Plan', icon: MapPin },
+  { to: '/applicant/result', label: 'Result', icon: Award },
+];
+
+export function ApplicantLayout({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const toast = useToast();
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+
+  const [cycleName, setCycleName] = useState('2026-2027');
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+
+  useEffect(() => {
+    setDrawerOpen(false);
+    setNotifOpen(false);
+    setUserMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([cycleService.getActiveCycle(), authService.getCurrentUser()]).then(
+      async ([cycle, user]) => {
+        if (!active) return;
+        if (cycle) setCycleName(cycle.name);
+        if (user) {
+          setCurrentUser(user);
+          const list = await notificationService.getNotificationsByUser(user.id);
+          if (active) setNotifications(list);
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [location.pathname]);
+
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const currentLabel =
+    APPLICANT_LINKS.find((item) => item.to === location.pathname)?.label ?? 'Dashboard';
+
+  const handleMarkRead = async (id: string) => {
+    await notificationService.markAsRead(id);
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+  };
+
+  const handleSignOut = async () => {
+    await authService.logout();
+    toast.success('Signed out');
+    navigate('/login');
+  };
+
+  const sidebarNav = (
+    <div className="flex h-full flex-col bg-white">
+      <div className="flex items-center justify-between border-b border-cou-border px-4 py-3.5">
+        <Link to="/" className="flex min-w-0 items-center gap-2.5">
+          <PortalLogo className="h-8 w-8 shrink-0" />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold text-cou-text-main">Admission Portal</p>
+            <p className="text-[11px] font-medium text-cou-text-muted">Applicant Workspace</p>
+          </div>
+        </Link>
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(false)}
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-cou-text-muted lg:hidden"
+          aria-label="Close sidebar"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      <nav aria-label="Applicant sidebar navigation" className="flex-1 overflow-y-auto px-3 py-4">
+        <ul className="space-y-1">
+          {APPLICANT_LINKS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <li key={item.to}>
+                <NavLink
+                  to={item.to}
+                  className={({ isActive }) =>
+                    `flex min-h-[44px] lg:min-h-[40px] items-center gap-2.5 rounded-[4px] px-3 py-2 text-sm font-medium transition-colors ${
+                      isActive
+                        ? 'bg-cou-blue-light font-semibold text-cou-blue'
+                        : 'text-cou-text-muted hover:bg-cou-bg-page hover:text-cou-text-main'
+                    }`
+                  }
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
+                </NavLink>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen overflow-x-clip bg-cou-bg-page text-cou-text-main">
+      {/* Desktop Sidebar 256px */}
+      <aside className="hidden w-[256px] shrink-0 border-r border-cou-border bg-white lg:block">
+        <div className="sticky top-0 h-screen">{sidebarNav}</div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-900/40"
+            onClick={() => setDrawerOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-50 w-[256px] border-r border-cou-border bg-white">
+            {sidebarNav}
+          </aside>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 flex min-h-[60px] items-center justify-between gap-3 border-b border-cou-border bg-white px-4 md:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[4px] border border-cou-border text-cou-text-main hover:bg-cou-bg-page lg:hidden"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+
+            <Breadcrumb
+              items={[
+                { label: 'Applicant', to: '/applicant/dashboard' },
+                { label: currentLabel },
+              ]}
+            />
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="hidden text-xs font-medium text-cou-text-muted tabular-nums sm:inline">
+              Cycle: {cycleName}
+            </span>
+
+            {/* Notification Bell Popover */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen((prev) => !prev);
+                  setUserMenuOpen(false);
+                }}
+                className="relative inline-flex min-h-[44px] min-w-[44px] lg:min-h-[38px] lg:min-w-[38px] items-center justify-center rounded-[4px] border border-cou-border bg-white text-cou-text-muted hover:bg-cou-bg-page hover:text-cou-text-main"
+                aria-label="Notifications"
+                aria-expanded={notifOpen}
+              >
+                <Bell className="h-4 w-4" aria-hidden="true" />
+                {unreadCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-cou-red px-1 text-[10px] font-bold text-white tabular-nums">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] max-w-80 sm:w-80 rounded-[4px] border border-cou-border bg-white shadow-lg">
+                  <div className="border-b border-cou-border px-3.5 py-2.5">
+                    <p className="text-xs font-semibold text-cou-text-main">Notifications</p>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto p-3">
+                    {notifications.length === 0 ? (
+                      <EmptyState
+                        title="No notifications"
+                        description="Updates about your application, documents, and results will appear here."
+                      />
+                    ) : (
+                      <ul className="divide-y divide-cou-border">
+                        {notifications.map((n) => (
+                          <li key={n.id} className="py-2 first:pt-0 last:pb-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleMarkRead(n.id)}
+                              className={`block w-full rounded p-2 text-left text-xs ${
+                                n.isRead ? 'bg-white' : 'bg-cou-blue-light/45'
+                              }`}
+                            >
+                              <p className="font-semibold text-cou-text-main">{n.title}</p>
+                              <p className="mt-0.5 text-cou-text-muted">{n.message}</p>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* User Menu with Sign Out */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setUserMenuOpen((prev) => !prev);
+                  setNotifOpen(false);
+                }}
+                className="inline-flex min-h-[44px] lg:min-h-[38px] items-center gap-2 rounded-[4px] border border-cou-border bg-white px-3 py-1.5 text-xs font-semibold text-cou-text-main hover:bg-cou-bg-page"
+                aria-expanded={userMenuOpen}
+              >
+                <span className="max-w-[120px] truncate">
+                  {currentUser?.fullName ?? 'Applicant'}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 text-cou-text-muted" aria-hidden="true" />
+              </button>
+
+              {userMenuOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-[4px] border border-cou-border bg-white p-2 shadow-lg">
+                  <div className="border-b border-cou-border px-2.5 py-2 text-xs">
+                    <p className="truncate font-semibold text-cou-text-main">
+                      {currentUser?.fullName}
+                    </p>
+                    <p className="truncate text-cou-text-muted">{currentUser?.email}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="mt-1 flex min-h-[44px] lg:min-h-[36px] w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-xs font-semibold text-cou-red hover:bg-cou-red-light"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-6">{children}</main>
+      </div>
+    </div>
+  );
+}

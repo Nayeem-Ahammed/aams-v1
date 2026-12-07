@@ -1,0 +1,6 @@
+{
+  "name": "Admission Portal (Prototype)",
+  "description": "Automated Admission Management System (AAMS) — Undergraduate admission portal prototype from registration through result publication.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

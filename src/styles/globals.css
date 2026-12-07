@@ -1,0 +1,224 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cou-blue: #0095D9;
+  --color-cou-blue-dark: #007AB8;
+  --color-cou-blue-light: #E0F4FD;
+  --color-cou-green: #198754;
+  --color-cou-green-dark: #146C43;
+  --color-cou-green-light: #E8F5E9;
+  --color-cou-red: #DC2626;
+  --color-cou-red-light: #FEE2E2;
+  --color-cou-amber: #D97706;
+  --color-cou-amber-light: #FEF3C7;
+  --color-cou-bg-page: #F8FAFC;
+  --color-cou-surface: #FFFFFF;
+  --color-cou-border: #E2E8F0;
+  --color-cou-text-main: #0F172A;
+  --color-cou-text-muted: #475569;
+}
+
+:root {
+  --cou-blue: #0095D9;
+  --cou-blue-dark: #007AB8;
+  --cou-blue-light: #E0F4FD;
+  --cou-green: #198754;
+  --cou-green-dark: #146C43;
+  --cou-green-light: #E8F5E9;
+  --cou-red: #DC2626;
+  --cou-red-light: #FEE2E2;
+  --cou-amber: #D97706;
+  --cou-amber-light: #FEF3C7;
+  --cou-bg-page: #F8FAFC;
+  --cou-surface: #FFFFFF;
+  --cou-border: #E2E8F0;
+  --cou-text-main: #0F172A;
+  --cou-text-muted: #475569;
+}
+
+@layer base {
+  body {
+    font-family: 'Public Sans', system-ui, -apple-system, sans-serif;
+    color: var(--cou-text-main);
+    background-color: var(--cou-surface);
+    line-height: 1.55;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    color: var(--cou-text-main);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--cou-blue);
+    outline-offset: 2px;
+  }
+}
+
+.cou-utility-bar {
+  background-color: var(--cou-blue);
+  color: #FFFFFF;
+  font-size: 0.8125rem;
+}
+
+.cou-section-banner {
+  background-color: var(--cou-blue);
+  color: #FFFFFF;
+  padding: 0.75rem 1.25rem;
+  font-weight: 600;
+  border-radius: 2px;
+}
+
+.cou-unit-btn {
+  border: 1.5px solid var(--cou-blue);
+  color: var(--cou-blue);
+  background-color: #FFFFFF;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  transition: all 0.2s ease;
+}
+
+.cou-unit-btn:hover,
+.cou-unit-btn.active {
+  background-color: var(--cou-blue);
+  color: #FFFFFF;
+}
+
+.cou-apply-btn {
+  border: 1.5px solid var(--cou-green);
+  color: var(--cou-green);
+  background-color: #FFFFFF;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.cou-apply-btn:hover {
+  background-color: var(--cou-green);
+  color: #FFFFFF;
+}
+
+.cou-pdf-badge {
+  background-color: var(--cou-red);
+  color: #FFFFFF;
+  border-radius: 4px;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+@media print {
+  body.aams-printing-receipt * {
+    visibility: hidden !important;
+  }
+
+  body.aams-printing-receipt .aams-print-receipt-root,
+  body.aams-printing-receipt .aams-print-receipt-root * {
+    visibility: visible !important;
+  }
+
+  body.aams-printing-receipt .aams-print-receipt-root {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 1.5rem !important;
+  }
+
+  body.aams-printing-receipt .aams-no-print {
+    display: none !important;
+  }
+
+  body.aams-printing-admit-card * {
+    visibility: hidden !important;
+  }
+
+  body.aams-printing-admit-card .aams-print-admit-card-root,
+  body.aams-printing-admit-card .aams-print-admit-card-root * {
+    visibility: visible !important;
+  }
+
+  body.aams-printing-admit-card .aams-print-admit-card-root {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    box-shadow: none !important;
+    padding: 1.5rem !important;
+    margin: 0 !important;
+  }
+
+  body.aams-printing-admit-card .aams-no-print {
+    display: none !important;
+  }
+
+  body.aams-printing-result * {
+    visibility: hidden !important;
+  }
+
+  body.aams-printing-result .aams-print-result-root,
+  body.aams-printing-result .aams-print-result-root * {
+    visibility: visible !important;
+  }
+
+  body.aams-printing-result .aams-print-result-root {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    box-shadow: none !important;
+    padding: 1.5rem !important;
+    margin: 0 !important;
+  }
+
+  body.aams-printing-result .aams-no-print {
+    display: none !important;
+  }
+
+  body.aams-printing-report * {
+    visibility: hidden !important;
+  }
+
+  body.aams-printing-report .aams-print-report-root,
+  body.aams-printing-report .aams-print-report-root * {
+    visibility: visible !important;
+  }
+
+  body.aams-printing-report .aams-print-report-root {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    background: #FFFFFF !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 1rem !important;
+    margin: 0 !important;
+  }
+
+  body.aams-printing-report .aams-no-print {
+    display: none !important;
+  }
+}
+
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}

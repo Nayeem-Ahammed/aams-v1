@@ -1,0 +1,14 @@
+# DEV-ONLY Items & Phase 1 Prototype Simulations
+
+> **IMPORTANT**: Photo human-presence verification and payment gateway processing are **SIMULATED** in this Phase 1 prototype. Every item listed below is marked with a `DEV-ONLY` comment in source code and must be removed or replaced by real backend services in **Phase 2**.
+
+| Item | Location | Description | Removal / Replacement Phase |
+| --- | --- | --- | --- |
+| Seed Demo Credentials Box | `src/components/DevDemoCredentialsBox.tsx`, `src/pages/public/LoginPage.tsx`, `src/pages/public/AdminLoginPage.tsx` | Displays clickable demo Applicant & Admin credentials for evaluation. | Remove in **Phase 2** |
+| Seed Demo Users & Initializer | `src/data/seed.ts` (`SEED_USERS`, `SEED_APPLICANTS`), `src/data/store.ts` (`initializeSeedData`, `resetDemoData`) | Seeds browser `localStorage` (`aams_*`) with demo accounts, cycles, units, centers, rooms, and notices. | Replace with backend database & migrations in **Phase 2** |
+| Client-Side Password Hashing | `src/services/authService.ts` (`hashPassword`) | Uses WebCrypto SHA-256 in the browser for local prototype auth; no server session cookies/JWTs. | Replace with server-side bcrypt/Argon2 & HTTP-only sessions in **Phase 2** |
+| Simulated Photo Human-Presence Check | `src/services/photoVerification.ts` (`verifyPhotoHumanPresence`), `src/pages/applicant/ApplicantDocumentsPage.tsx` | **SIMULATED** face/human-presence verification (supports a DEV-ONLY simulator toggle `AUTO` / `HUMAN` / `NO_FACE`). | Replace with real ML / KYC face-detection service & remove simulator UI in **Phase 2** |
+| Simulated Payment Gateway & Outcome Control | `src/services/paymentGateway.ts` (`processSimulatedPayment`), `src/pages/applicant/ApplicantPaymentPage.tsx` | **SIMULATED** payment gateway generating `TXN-*` references and `Simulated payment receipt` PDFs with a DEV-ONLY `SUCCESS` / `FAILURE` simulator radio. | Replace with real payment gateway webhook & server-side verification in **Phase 2** |
+| Demo Bulk Data Generator | `src/services/demoDataService.ts`, `src/pages/public/DevDemoDataPage.tsx` (`/dev/demo-data`) | Creates and cleanly removes up to 300 tagged demo confirmed applications (`isDemo: true`) for seat-plan & result stress testing. | Remove in **Phase 2** |
+| Automated Browser Test Suite & Runner | `src/tests/m1TestSuite.ts`, `src/pages/public/DevTestsPage.tsx` (`/dev/tests`), `src/data/store.ts` (`setTestStorageNamespace`, `clearTestStorageNamespace`) | Runs isolated browser tests using `aams_test_*` namespace without modifying live portal data. | Move to CI unit/integration test runner & remove `/dev/tests` route in **Phase 2** |
+| Component Gallery | `src/pages/public/DevComponentGalleryPage.tsx` (`/dev/components`) | Internal visual gallery of shared `src/components/*` UI primitives. | Remove in **Phase 2** |
