@@ -18,6 +18,11 @@ const envSchema = z.object({
     .int()
     .positive()
     .default(2 * 1024 * 1024),
+  MAX_ACADEMIC_IMPORT_RECORDS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(25000),
   ALLOW_DEV_BEARER: z.string().optional().default('false'),
   ADMIN_SEED_EMAIL: z.string().optional().default(''),
   ADMIN_SEED_PASSWORD: z.string().optional().default(''),
@@ -32,6 +37,7 @@ export interface AppEnv {
   DATA_DIR: string;
   UPLOAD_DIR: string;
   MAX_FILE_SIZE_BYTES: number;
+  MAX_ACADEMIC_IMPORT_RECORDS: number;
   ALLOW_DEV_BEARER: boolean;
   ADMIN_SEED_EMAIL: string;
   ADMIN_SEED_PASSWORD: string;
@@ -71,6 +77,7 @@ export function loadEnv(rawEnv: Record<string, string | undefined> = process.env
     DATA_DIR: path.resolve(process.cwd(), parsed.DATA_DIR),
     UPLOAD_DIR: path.resolve(process.cwd(), parsed.UPLOAD_DIR),
     MAX_FILE_SIZE_BYTES: parsed.MAX_FILE_SIZE_BYTES,
+    MAX_ACADEMIC_IMPORT_RECORDS: parsed.MAX_ACADEMIC_IMPORT_RECORDS,
     ALLOW_DEV_BEARER:
       parsed.NODE_ENV !== 'production' && parsed.ALLOW_DEV_BEARER.toLowerCase() === 'true',
     ADMIN_SEED_EMAIL: parsed.ADMIN_SEED_EMAIL.trim(),

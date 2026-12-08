@@ -11,6 +11,7 @@ import {
   type ProgramOverviewRow,
   type RecentActivityItem,
 } from '../../services/adminDashboardService';
+import { AcademicDataManagementSection } from '../../components/admin/AcademicDataManagementSection';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
@@ -491,6 +492,9 @@ export function AdminDashboardPage() {
           )}
         </Card>
       </div>
+
+      {/* Student Academic Data Management */}
+      <AcademicDataManagementSection />
     </div>
   );
 }

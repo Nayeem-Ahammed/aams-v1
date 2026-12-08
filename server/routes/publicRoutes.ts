@@ -2,8 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { findMatchingBoardRecord } from '../../src/services/boardRecordService.ts';
 import { evaluateEligibility } from '../../src/services/eligibilityEngine.ts';
+import type { AppEnv } from '../config/env.ts';
 import { createPublicReadLimiter } from '../middleware/rateLimit.ts';
+import { validateBody } from '../middleware/validateRequest.ts';
 import type { ServerRepositories } from '../repositories/index.ts';
+import { academicDataService } from '../services/academicDataService.ts';
+import { academicVerificationService } from '../services/academicVerificationService.ts';
 import { serverCycleService } from '../services/cycleService.ts';
 import { serverNoticeService } from '../services/noticeService.ts';
 import { serverProgramService } from '../services/programService.ts';
@@ -22,7 +26,20 @@ function parseCycleQuery(rawQuery: unknown): string | undefined {
   return parsed.success ? parsed.data.cycleId : undefined;
 }
 
-export function createPublicRouter(repos: ServerRepositories): Router {
+const publicVerifySchema = z
+  .object({
+    sscBoard: z.string().trim().min(1, 'SSC board is required.'),
+    sscRoll: z.string().trim().min(1, 'SSC roll number is required.'),
+    sscGpa: z.number({ error: 'SSC GPA must be a valid number between 0.00 and 5.00.' }),
+    hscBoard: z.string().trim().min(1, 'HSC board is required.'),
+    hscRoll: z.string().trim().min(1, 'HSC roll number is required.'),
+    hscGpa: z.number({ error: 'HSC GPA must be a valid number between 0.00 and 5.00.' }),
+    hscGroup: z.enum(['SCIENCE', 'HUMANITIES', 'BUSINESS']).optional(),
+    cycleId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+export function createPublicRouter(repos: ServerRepositories, appEnv?: AppEnv): Router {
   const router = Router();
   const publicReadLimiter = createPublicReadLimiter();
 
@@ -80,8 +97,15 @@ export function createPublicRouter(repos: ServerRepositories): Router {
 
   router.get('/eligibility/status', publicReadLimiter, async (_req, res, next) => {
     try {
-      const records = await repos.boardRecords.list();
-      res.json({ count: records.length });
+      const [legacyRecords, datasetCount] = await Promise.all([
+        repos.boardRecords.list(),
+        appEnv ? academicDataService.getPublicCount(appEnv.DATA_DIR) : Promise.resolve(0),
+      ]);
+      res.json({
+        count: datasetCount || legacyRecords.length,
+        academicDatasetCount: datasetCount,
+        boardRecordCount: legacyRecords.length,
+      });
     } catch (error) {
       next(error);
     }
@@ -146,6 +170,38 @@ export function createPublicRouter(repos: ServerRepositories): Router {
       next(error);
     }
   });
+
+  return router;
+}
+
+export function createPublicEligibilityRouter(
+  repos: ServerRepositories,
+  appEnv: AppEnv
+): Router {
+  const router = Router();
+  const publicReadLimiter = createPublicReadLimiter();
+
+  router.post(
+    '/eligibility/verify',
+    publicReadLimiter,
+    validateBody(publicVerifySchema),
+    async (req, res, next) => {
+      try {
+        res.set('Cache-Control', 'no-store');
+        const body = req.body as z.infer<typeof publicVerifySchema>;
+        const { cycleId, ...input } = body;
+        const evaluation = await academicVerificationService.verifyAndEvaluatePublic(
+          repos,
+          appEnv,
+          input,
+          cycleId
+        );
+        res.json(evaluation);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   return router;
 }

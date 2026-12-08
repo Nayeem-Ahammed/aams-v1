@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Search } from 'lucide-react';
-import type { AdmissionCycle } from '../../data/types';
+import { ArrowRight, CheckCircle2, ShieldCheck } from 'lucide-react';
+import type { AcademicGroup, AdmissionCycle } from '../../data/types';
+import { isApiMode } from '../../config/dataSource';
+import { ApiError } from '../../lib/apiClient';
 import {
   Alert,
   Breadcrumb,
@@ -15,50 +17,58 @@ import {
   TextInput,
 } from '../../components';
 import {
-  boardRecordService,
-  type PublicEligibilityCheckResponse,
-} from '../../services/boardRecordService';
+  academicDatasetClientService,
+  type BackendEligibilityEvaluationResult,
+} from '../../services/academicDatasetClientService';
+import { boardRecordService } from '../../services/boardRecordService';
 import { cycleService } from '../../services/cycleService';
 import { formatAcademicGroup } from '../../services/eligibilityEngine';
 import {
+  ACADEMIC_GROUPS,
+  ACADEMIC_VERIFICATION_BOARDS,
   EDUCATION_BOARDS,
+  validateAcademicGroup,
   validateBoard,
-  validatePassingYears,
+  validateGpa,
   validateRollNumber,
 } from '../../services/validators';
 
-interface LookupFormState {
+interface PublicVerifyFormState {
   sscBoard: string;
   sscRoll: string;
-  sscYear: string;
+  sscGpa: string;
   hscBoard: string;
   hscRoll: string;
-  hscYear: string;
+  hscGpa: string;
+  hscGroup: string;
 }
 
-const EMPTY_FORM: LookupFormState = {
+const EMPTY_FORM: PublicVerifyFormState = {
   sscBoard: '',
   sscRoll: '',
-  sscYear: '',
+  sscGpa: '',
   hscBoard: '',
   hscRoll: '',
-  hscYear: '',
+  hscGpa: '',
+  hscGroup: '',
 };
 
 export function PublicEligibilityPage() {
+  const apiEnabled = isApiMode();
+
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cycle, setCycle] = useState<AdmissionCycle | null>(null);
   const [uploadedCount, setUploadedCount] = useState(0);
 
-  const [form, setForm] = useState<LookupFormState>(EMPTY_FORM);
+  const [form, setForm] = useState<PublicVerifyFormState>(EMPTY_FORM);
   const [fieldErrors, setFieldErrors] = useState<
-    Partial<Record<keyof LookupFormState, string>>
+    Partial<Record<keyof PublicVerifyFormState, string>>
   >({});
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
-  const [lookupResponse, setLookupResponse] =
-    useState<PublicEligibilityCheckResponse | null>(null);
+  const [evaluationResult, setEvaluationResult] =
+    useState<BackendEligibilityEvaluationResult | null>(null);
 
   const loadInitial = useCallback(async () => {
     setLoading(true);
@@ -83,15 +93,15 @@ export function PublicEligibilityPage() {
     void loadInitial();
   }, [loadInitial]);
 
-  const updateField = (key: keyof LookupFormState, value: string) => {
+  const updateField = (key: keyof PublicVerifyFormState, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
     if (fieldErrors[key]) {
       setFieldErrors((prev) => ({ ...prev, [key]: undefined }));
     }
   };
 
-  const validateLookupForm = (): Partial<Record<keyof LookupFormState, string>> => {
-    const errors: Partial<Record<keyof LookupFormState, string>> = {};
+  const validateVerifyForm = (): Partial<Record<keyof PublicVerifyFormState, string>> => {
+    const errors: Partial<Record<keyof PublicVerifyFormState, string>> = {};
 
     const sscBoardErr = validateBoard(form.sscBoard, 'SSC board');
     if (sscBoardErr) errors.sscBoard = sscBoardErr;
@@ -99,29 +109,21 @@ export function PublicEligibilityPage() {
     const sscRollErr = validateRollNumber(form.sscRoll, 'SSC roll');
     if (sscRollErr) errors.sscRoll = sscRollErr;
 
+    const sscGpaErr = validateGpa(form.sscGpa, 'SSC GPA');
+    if (sscGpaErr) errors.sscGpa = sscGpaErr;
+
     const hscBoardErr = validateBoard(form.hscBoard, 'HSC board');
     if (hscBoardErr) errors.hscBoard = hscBoardErr;
 
     const hscRollErr = validateRollNumber(form.hscRoll, 'HSC roll');
     if (hscRollErr) errors.hscRoll = hscRollErr;
 
-    if (form.sscYear.trim() && form.hscYear.trim()) {
-      const { sscYearError, hscYearError } = validatePassingYears(
-        form.sscYear,
-        form.hscYear
-      );
-      if (sscYearError) errors.sscYear = sscYearError;
-      if (hscYearError) errors.hscYear = hscYearError;
-    } else if (form.sscYear.trim()) {
-      const yr = Number(form.sscYear.trim());
-      if (!/^\d{4}$/.test(form.sscYear.trim()) || yr < 2015 || yr > 2030) {
-        errors.sscYear = 'Enter a valid 4-digit SSC passing year.';
-      }
-    } else if (form.hscYear.trim()) {
-      const yr = Number(form.hscYear.trim());
-      if (!/^\d{4}$/.test(form.hscYear.trim()) || yr < 2017 || yr > 2032) {
-        errors.hscYear = 'Enter a valid 4-digit HSC passing year.';
-      }
+    const hscGpaErr = validateGpa(form.hscGpa, 'HSC GPA');
+    if (hscGpaErr) errors.hscGpa = hscGpaErr;
+
+    if (form.hscGroup.trim()) {
+      const grpErr = validateAcademicGroup(form.hscGroup, 'HSC group');
+      if (grpErr) errors.hscGroup = grpErr;
     }
 
     return errors;
@@ -130,32 +132,88 @@ export function PublicEligibilityPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCheckError(null);
-    const errors = validateLookupForm();
+    setEvaluationResult(null);
+
+    const errors = validateVerifyForm();
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
 
     setChecking(true);
     try {
-      const response = await boardRecordService.checkPublicEligibility({
-        sscBoard: form.sscBoard,
-        sscRoll: form.sscRoll,
-        sscYear: form.sscYear,
-        hscBoard: form.hscBoard,
-        hscRoll: form.hscRoll,
-        hscYear: form.hscYear,
-      });
-      setUploadedCount(response.totalUploadedRecords);
-      setLookupResponse(response);
+      if (apiEnabled) {
+        const res = await academicDatasetClientService.verifyAndEvaluatePublic({
+          sscBoard: form.sscBoard.trim(),
+          sscRoll: form.sscRoll.trim(),
+          sscGpa: Number(form.sscGpa),
+          hscBoard: form.hscBoard.trim(),
+          hscRoll: form.hscRoll.trim(),
+          hscGpa: Number(form.hscGpa),
+          ...(form.hscGroup.trim() ? { hscGroup: form.hscGroup.trim() as AcademicGroup } : {}),
+          ...(cycle?.id ? { cycleId: cycle.id } : {}),
+        });
+        setEvaluationResult(res);
+      } else {
+        const legacy = await boardRecordService.checkPublicEligibility({
+          sscBoard: form.sscBoard,
+          sscRoll: form.sscRoll,
+          hscBoard: form.hscBoard,
+          hscRoll: form.hscRoll,
+        });
+        if (!legacy.found || !legacy.record) {
+          throw new Error(
+            'No matching SSC and HSC academic record was found in local board data.'
+          );
+        }
+        if (
+          Math.round(legacy.record.sscGpa * 100) !== Math.round(Number(form.sscGpa) * 100) ||
+          Math.round(legacy.record.hscGpa * 100) !== Math.round(Number(form.hscGpa) * 100)
+        ) {
+          throw new Error('SSC or HSC GPA does not match official board records.');
+        }
+        setEvaluationResult({
+          verified: true,
+          verification: {
+            id: legacy.record.id,
+            applicantId: '',
+            student_id: legacy.record.studentName ?? legacy.record.sscRoll,
+            ssc: {
+              board_name: legacy.record.sscBoard,
+              roll: legacy.record.sscRoll,
+              gpa: legacy.record.sscGpa,
+            },
+            hsc: {
+              board_name: legacy.record.hscBoard,
+              roll: legacy.record.hscRoll,
+              gpa: legacy.record.hscGpa,
+            },
+            hscGroup: legacy.record.hscGroup,
+            verifiedAt: legacy.record.uploadedAt,
+          },
+          cycleId: legacy.cycle?.id ?? null,
+          cycleName: legacy.cycle?.name ?? null,
+          results: legacy.results,
+        });
+      }
     } catch (err) {
+      if (err instanceof ApiError && err.fieldErrors) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          ...(err.fieldErrors as Partial<Record<keyof PublicVerifyFormState, string>>),
+        }));
+      }
       setCheckError(
-        err instanceof Error ? err.message : 'Unable to check eligibility.'
+        err instanceof Error ? err.message : 'Unable to verify academic record and eligibility.'
       );
     } finally {
       setChecking(false);
     }
   };
 
-  const boardOptions = EDUCATION_BOARDS.map((b) => ({ value: b, label: b }));
+  const boardOptions = (apiEnabled ? ACADEMIC_VERIFICATION_BOARDS : EDUCATION_BOARDS).map((b) => ({
+    value: b,
+    label: b,
+  }));
+  const groupOptions = ACADEMIC_GROUPS.map((g) => ({ value: g.value, label: g.label }));
 
   if (loading) {
     return (
@@ -173,8 +231,8 @@ export function PublicEligibilityPage() {
     );
   }
 
-  const matchedRecord = lookupResponse?.record ?? null;
-  const unitResults = lookupResponse?.results ?? [];
+  const verifiedRecord = evaluationResult?.verification ?? null;
+  const unitResults = evaluationResult?.results ?? [];
   const eligibleUnitsCount = unitResults.filter((r) => r.eligible).length;
 
   return (
@@ -184,27 +242,29 @@ export function PublicEligibilityPage() {
           items={[{ label: 'Home', to: '/' }, { label: 'Check Eligibility' }]}
         />
         <h1 className="text-2xl font-bold tracking-tight text-cou-text-main">
-          Academic Eligibility Check
+          Academic Verification &amp; Eligibility Check
         </h1>
         <p className="text-sm text-cou-text-muted tabular-nums">
           {cycle ? `Admission Cycle ${cycle.name} · ` : ''}
-          Enter your SSC and HSC board and roll numbers to check your eligible admission
-          units without logging in.
+          Enter your SSC and HSC board, roll number, and GPA to verify against official uploaded
+          academic records and check your eligible admission units without logging in.
         </p>
       </header>
 
       {uploadedCount === 0 && (
         <Alert
           variant="warning"
-          title="Student Board Dataset Not Uploaded Yet"
-          message="No student board records have been uploaded by the admission office yet. Once the administrator uploads the student board JSON file, you can look up your record here."
+          title="Student Academic Dataset Not Uploaded Yet"
+          message="No student academic records have been imported by the admission office yet. Once the administrator uploads and confirms the academic JSON dataset, you can verify and check your eligibility here."
         />
       )}
 
-      {/* Step 1: Lookup Form */}
-      <Card banner="Step 1: Verify Your SSC & HSC Information">
+      {/* Step 1: Verification & Lookup Form */}
+      <Card banner="Step 1: Verify Your SSC & HSC Academic Information">
         <div className="space-y-5">
-          {checkError && <Alert variant="error" message={checkError} />}
+          {checkError && (
+            <Alert variant="error" title="Verification Failed" message={checkError} />
+          )}
 
           <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-6">
             <div className="space-y-3">
@@ -213,7 +273,7 @@ export function PublicEligibilityPage() {
               </h2>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 <Select
-                  label="SSC Board"
+                  label="SSC Education Board"
                   required
                   placeholder="Select board"
                   value={form.sscBoard}
@@ -229,16 +289,17 @@ export function PublicEligibilityPage() {
                   value={form.sscRoll}
                   onChange={(e) => updateField('sscRoll', e.target.value)}
                   error={fieldErrors.sscRoll}
-                  placeholder="e.g. 123456"
+                  placeholder="e.g. 100137"
                 />
                 <TextInput
-                  label="SSC Passing Year (Optional)"
-                  inputMode="numeric"
+                  label="SSC GPA (out of 5.00)"
+                  required
+                  inputMode="decimal"
                   tabular
-                  value={form.sscYear}
-                  onChange={(e) => updateField('sscYear', e.target.value)}
-                  error={fieldErrors.sscYear}
-                  placeholder="e.g. 2024"
+                  value={form.sscGpa}
+                  onChange={(e) => updateField('sscGpa', e.target.value)}
+                  error={fieldErrors.sscGpa}
+                  placeholder="e.g. 5.00"
                 />
               </div>
             </div>
@@ -247,9 +308,9 @@ export function PublicEligibilityPage() {
               <h2 className="border-b border-cou-border pb-2 text-sm font-bold text-cou-text-main">
                 HSC / Equivalent Examination
               </h2>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
                 <Select
-                  label="HSC Board"
+                  label="HSC Education Board"
                   required
                   placeholder="Select board"
                   value={form.hscBoard}
@@ -265,16 +326,25 @@ export function PublicEligibilityPage() {
                   value={form.hscRoll}
                   onChange={(e) => updateField('hscRoll', e.target.value)}
                   error={fieldErrors.hscRoll}
-                  placeholder="e.g. 654321"
+                  placeholder="e.g. 200173"
                 />
                 <TextInput
-                  label="HSC Passing Year (Optional)"
-                  inputMode="numeric"
+                  label="HSC GPA (out of 5.00)"
+                  required
+                  inputMode="decimal"
                   tabular
-                  value={form.hscYear}
-                  onChange={(e) => updateField('hscYear', e.target.value)}
-                  error={fieldErrors.hscYear}
-                  placeholder="e.g. 2026"
+                  value={form.hscGpa}
+                  onChange={(e) => updateField('hscGpa', e.target.value)}
+                  error={fieldErrors.hscGpa}
+                  placeholder="e.g. 5.00"
+                />
+                <Select
+                  label="HSC Group (Optional)"
+                  placeholder="Optional"
+                  value={form.hscGroup}
+                  onChange={(e) => updateField('hscGroup', e.target.value)}
+                  options={groupOptions}
+                  error={fieldErrors.hscGroup}
                 />
               </div>
             </div>
@@ -282,8 +352,8 @@ export function PublicEligibilityPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-cou-border pt-4">
               <p className="text-xs text-cou-text-muted tabular-nums">
                 {uploadedCount > 0
-                  ? `${uploadedCount.toLocaleString()} verified board record(s) available for lookup.`
-                  : 'Waiting for administrator to upload board records.'}
+                  ? `${uploadedCount.toLocaleString()} official student academic record(s) indexed for verification.`
+                  : 'Waiting for administrator to import official student academic records.'}
               </p>
               <Button
                 type="submit"
@@ -291,44 +361,33 @@ export function PublicEligibilityPage() {
                 loading={checking}
                 className="w-full sm:w-auto"
               >
-                <Search className="h-4 w-4" aria-hidden="true" />
-                <span>{checking ? 'Checking...' : 'Check Eligibility'}</span>
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                <span>{checking ? 'Verifying...' : 'Verify & Check Eligibility'}</span>
               </Button>
             </div>
           </form>
         </div>
       </Card>
 
-      {/* Not Found State */}
-      {lookupResponse && !lookupResponse.found && (
-        <Alert
-          variant="error"
-          title="No Matching Record Found"
-          message={`No board record matched SSC Roll ${form.sscRoll.trim()} (${form.sscBoard}) and HSC Roll ${form.hscRoll.trim()} (${form.hscBoard}). Please verify your roll numbers, boards, and passing years.`}
-        />
-      )}
-
-      {/* Found Record + Unit Eligibility Results */}
-      {lookupResponse && lookupResponse.found && matchedRecord && (
+      {/* Verified Record + Unit Eligibility Results */}
+      {evaluationResult?.verified && verifiedRecord && (
         <>
           <Card banner="Verified Academic Record">
             <div className="space-y-4">
-              {matchedRecord.studentName && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cou-border pb-3">
-                  <div>
-                    <p className="text-xs text-cou-text-muted">Student Name</p>
-                    <p className="text-base font-bold text-cou-text-main">
-                      {matchedRecord.studentName}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xs text-cou-text-muted">Combined GPA</p>
-                    <p className="text-base font-bold text-cou-blue-dark tabular-nums">
-                      {(matchedRecord.sscGpa + matchedRecord.hscGpa).toFixed(2)}
-                    </p>
-                  </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cou-border pb-3">
+                <div>
+                  <p className="text-xs text-cou-text-muted">Official Student ID</p>
+                  <p className="text-base font-bold text-cou-text-main tabular-nums">
+                    {verifiedRecord.student_id}
+                  </p>
                 </div>
-              )}
+                <div className="text-right">
+                  <p className="text-xs text-cou-text-muted">Verified Combined GPA</p>
+                  <p className="text-base font-bold text-cou-blue-dark tabular-nums">
+                    {(verifiedRecord.ssc.gpa + verifiedRecord.hsc.gpa).toFixed(2)}
+                  </p>
+                </div>
+              </div>
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="rounded-[4px] border border-cou-border bg-cou-bg-page p-4">
@@ -339,31 +398,19 @@ export function PublicEligibilityPage() {
                     <div>
                       <dt className="text-cou-text-muted">Board</dt>
                       <dd className="font-semibold text-cou-text-main">
-                        {matchedRecord.sscBoard}
+                        {verifiedRecord.ssc.board_name}
                       </dd>
                     </div>
                     <div>
                       <dt className="text-cou-text-muted">Roll Number</dt>
                       <dd className="font-semibold text-cou-text-main tabular-nums">
-                        {matchedRecord.sscRoll}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-cou-text-muted">Passing Year</dt>
-                      <dd className="font-semibold text-cou-text-main tabular-nums">
-                        {matchedRecord.sscYear}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-cou-text-muted">Group</dt>
-                      <dd className="font-semibold text-cou-text-main">
-                        {formatAcademicGroup(matchedRecord.sscGroup)}
+                        {verifiedRecord.ssc.roll}
                       </dd>
                     </div>
                     <div className="col-span-2 border-t border-cou-border pt-2">
-                      <dt className="text-cou-text-muted">SSC GPA</dt>
+                      <dt className="text-cou-text-muted">Verified SSC GPA</dt>
                       <dd className="text-sm font-bold text-cou-text-main tabular-nums">
-                        {matchedRecord.sscGpa.toFixed(2)}
+                        {verifiedRecord.ssc.gpa.toFixed(2)}
                       </dd>
                     </div>
                   </dl>
@@ -377,31 +424,22 @@ export function PublicEligibilityPage() {
                     <div>
                       <dt className="text-cou-text-muted">Board</dt>
                       <dd className="font-semibold text-cou-text-main">
-                        {matchedRecord.hscBoard}
+                        {verifiedRecord.hsc.board_name}
                       </dd>
                     </div>
                     <div>
                       <dt className="text-cou-text-muted">Roll Number</dt>
                       <dd className="font-semibold text-cou-text-main tabular-nums">
-                        {matchedRecord.hscRoll}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-cou-text-muted">Passing Year</dt>
-                      <dd className="font-semibold text-cou-text-main tabular-nums">
-                        {matchedRecord.hscYear}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-cou-text-muted">Group</dt>
-                      <dd className="font-semibold text-cou-text-main">
-                        {formatAcademicGroup(matchedRecord.hscGroup)}
+                        {verifiedRecord.hsc.roll}
                       </dd>
                     </div>
                     <div className="col-span-2 border-t border-cou-border pt-2">
-                      <dt className="text-cou-text-muted">HSC GPA</dt>
+                      <dt className="text-cou-text-muted">Verified HSC GPA</dt>
                       <dd className="text-sm font-bold text-cou-text-main tabular-nums">
-                        {matchedRecord.hscGpa.toFixed(2)}
+                        {verifiedRecord.hsc.gpa.toFixed(2)}
+                        {verifiedRecord.hscGroup
+                          ? ` · ${formatAcademicGroup(verifiedRecord.hscGroup)}`
+                          : ''}
                       </dd>
                     </div>
                   </dl>
@@ -410,7 +448,7 @@ export function PublicEligibilityPage() {
             </div>
           </Card>
 
-          <Card banner="Step 2: Eligibility Result">
+          <Card banner="Step 2: Admission Eligibility Evaluation">
             {unitResults.length === 0 ? (
               <EmptyState
                 title="No admission units found"
@@ -426,11 +464,6 @@ export function PublicEligibilityPage() {
                     </strong>{' '}
                     of {unitResults.length} unit(s) in this admission cycle.
                   </p>
-                  {!matchedRecord.studentName && (
-                    <p className="text-xs font-semibold text-cou-text-main tabular-nums">
-                      Combined GPA: {(matchedRecord.sscGpa + matchedRecord.hscGpa).toFixed(2)}
-                    </p>
-                  )}
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import { Router } from 'express';
 import { z } from 'zod';
 import type {
@@ -14,13 +15,16 @@ import type { AppEnv } from '../config/env.ts';
 import { createRequireAuth } from '../middleware/auth.ts';
 import { createAdminWriteLimiter } from '../middleware/rateLimit.ts';
 import { requireRole } from '../middleware/role.ts';
+import { createAcademicJsonUploadMiddleware } from '../middleware/upload.ts';
 import { validateBody } from '../middleware/validateRequest.ts';
 import type { ServerRepositories } from '../repositories/index.ts';
+import { academicDataService } from '../services/academicDataService.ts';
 import { serverAdminDocumentService } from '../services/adminDocumentService.ts';
 import {
   serverAdminPaymentService,
   type ServerAdminPaymentFilters,
 } from '../services/adminPaymentService.ts';
+import { badRequest } from '../utils/AppError.ts';
 import { serverAdmitCardService } from '../services/admitCardService.ts';
 import { serverExamCenterService } from '../services/examCenterService.ts';
 import { serverMarksService } from '../services/marksService.ts';
@@ -244,6 +248,13 @@ export function createAdminRouter(repos: ServerRepositories, appEnv: AppEnv): Ro
   const router = Router();
   const requireAuth = createRequireAuth(repos, appEnv);
   const adminWriteLimiter = createAdminWriteLimiter();
+  const uploadAcademicJson = createAcademicJsonUploadMiddleware(appEnv);
+
+  const confirmAcademicImportSchema = z
+    .object({
+      previewToken: z.string().uuid('Invalid preview token format.'),
+    })
+    .strict();
 
   // Protect the entire /api/admin namespace with authentication + ADMIN role
   router.use(requireAuth, requireRole('ADMIN'));
@@ -255,6 +266,136 @@ export function createAdminRouter(repos: ServerRepositories, appEnv: AppEnv): Ro
       return;
     }
     next();
+  });
+
+  // Bulk Academic JSON Upload, Validation Preview, Confirmation, Records & Import History
+  router.get('/academic-data/stats', async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const stats = await academicDataService.getStats(appEnv);
+      res.json(stats);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/academic-data/records', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const rawPage = Number.parseInt(String(req.query.page ?? '1'), 10);
+      const rawLimit = Number.parseInt(String(req.query.limit ?? '20'), 10);
+      const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, rawLimit) : 20;
+
+      const result = await academicDataService.listRecords(appEnv, {
+        page,
+        limit,
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        board: typeof req.query.board === 'string' ? req.query.board : undefined,
+      });
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/academic-data/history', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const rawPage = Number.parseInt(String(req.query.page ?? '1'), 10);
+      const rawLimit = Number.parseInt(String(req.query.limit ?? '10'), 10);
+      const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(50, rawLimit) : 10;
+
+      const result = await academicDataService.listImportHistory(appEnv, {
+        page,
+        limit,
+      });
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/academic-data/validate', uploadAcademicJson, async (req, res, next) => {
+    try {
+      if (!req.file) {
+        throw badRequest('Please select a .json file to upload.', 'MISSING_FILE', {
+          file: 'Please select a .json file to upload.',
+        });
+      }
+
+      const preview = await academicDataService.validateAndStageUpload(appEnv, {
+        tempFilePath: req.file.path,
+        filename: req.file.originalname,
+        fileSizeBytes: req.file.size,
+        adminId: req.user!.id,
+        adminEmail: req.currentUser?.email,
+      });
+      res.json(preview);
+    } catch (error) {
+      if (req.file?.path) {
+        await fs.unlink(req.file.path).catch(() => undefined);
+      }
+      next(error);
+    }
+  });
+
+  router.post(
+    '/academic-data/confirm',
+    validateBody(confirmAcademicImportSchema),
+    async (req, res, next) => {
+      try {
+        const body = req.body as z.infer<typeof confirmAcademicImportSchema>;
+        const result = await academicDataService.confirmImport(appEnv, {
+          previewToken: body.previewToken,
+          adminId: req.user!.id,
+          adminEmail: req.currentUser?.email,
+        });
+
+        await repos.auditLogs
+          .insert({
+            id: `audit_${crypto.randomUUID()}`,
+            actorUserId: req.user!.id,
+            entityType: 'ACADEMIC_IMPORT',
+            entityId: result.importEntry.importId,
+            action: 'IMPORT_ACADEMIC_DATASET',
+            reason: `Imported ${result.importEntry.importedCount} student academic record(s) from ${result.importEntry.filename}.`,
+            beforeSnapshot: JSON.stringify({
+              totalStoredRecords: Math.max(
+                0,
+                result.totalStoredRecords - result.importEntry.importedCount
+              ),
+            }),
+            afterSnapshot: JSON.stringify({
+              totalStoredRecords: result.totalStoredRecords,
+              importEntry: {
+                importId: result.importEntry.importId,
+                filename: result.importEntry.filename,
+                totalRecords: result.importEntry.totalRecords,
+                importedCount: result.importEntry.importedCount,
+                duplicateCount: result.importEntry.duplicateCount,
+                invalidCount: result.importEntry.invalidCount,
+              },
+            }),
+            createdAt: result.importEntry.importedAt,
+          })
+          .catch(() => undefined);
+
+        res.status(201).json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.delete('/academic-data/preview/:previewToken', async (req, res, next) => {
+    try {
+      await academicDataService.cancelPreview(appEnv, String(req.params.previewToken));
+      res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
   });
 
   router.get('/documents/exceptions', async (req, res, next) => {

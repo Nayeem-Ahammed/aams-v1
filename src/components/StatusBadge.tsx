@@ -168,6 +168,18 @@ const STATUS_META: Record<string, { label: string; toneClass: string }> = {
     label: 'Tie Resolved',
     toneClass: 'border-[#BAE6FD] bg-cou-blue-light text-cou-blue-dark',
   },
+  VALID: {
+    label: 'Valid',
+    toneClass: 'border-[#BBF7D0] bg-cou-green-light text-cou-green-dark',
+  },
+  INVALID: {
+    label: 'Invalid',
+    toneClass: 'border-[#FECACA] bg-cou-red-light text-cou-red',
+  },
+  DUPLICATE: {
+    label: 'Duplicate',
+    toneClass: 'border-[#FDE68A] bg-cou-amber-light text-cou-amber',
+  },
 };
 
 export function getStatusLabel(status: SupportedStatus): string {

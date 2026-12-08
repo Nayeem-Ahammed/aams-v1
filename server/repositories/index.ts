@@ -3,6 +3,7 @@ import type {
   AdmissionCycle,
   AdmitCard,
   Applicant,
+  ApplicantVerificationRecord,
   Application,
   AuditLog,
   BoardStudentRecord,
@@ -43,6 +44,7 @@ export interface ServerRepositories {
   store: IDataStore;
   users: ICollectionRepository<User>;
   applicants: ICollectionRepository<Applicant>;
+  applicantVerifications: ICollectionRepository<ApplicantVerificationRecord>;
   academicRecords: ICollectionRepository<AcademicRecord>;
   boardRecords: ICollectionRepository<BoardStudentRecord>;
   applications: ICollectionRepository<Application>;
@@ -69,6 +71,7 @@ export function createRepositories(store: IDataStore): ServerRepositories {
     store,
     users: store.collection<User>('users'),
     applicants: store.collection<Applicant>('applicants'),
+    applicantVerifications: store.collection<ApplicantVerificationRecord>('applicant_verifications'),
     academicRecords: store.collection<AcademicRecord>('academicRecords'),
     boardRecords: store.collection<BoardStudentRecord>('boardRecords'),
     applications: store.collection<Application>('applications'),

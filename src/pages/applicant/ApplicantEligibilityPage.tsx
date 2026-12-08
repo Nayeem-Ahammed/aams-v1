@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, CheckCircle2, ShieldCheck } from 'lucide-react';
 import type {
   AcademicGroup,
   AcademicRecord,
   AdmissionCycle,
   Applicant,
+  ApplicantVerificationRecord,
   Application,
+  Program,
 } from '../../data/types';
+import { isApiMode } from '../../config/dataSource';
+import { ApiError } from '../../lib/apiClient';
 import {
   Alert,
   Breadcrumb,
@@ -21,6 +25,7 @@ import {
   TextInput,
   useToast,
 } from '../../components';
+import { academicDatasetClientService } from '../../services/academicDatasetClientService';
 import { academicRecordService } from '../../services/academicRecordService';
 import { applicantProfileService } from '../../services/applicantProfileService';
 import {
@@ -36,6 +41,7 @@ import {
 } from '../../services/eligibilityService';
 import {
   ACADEMIC_GROUPS,
+  ACADEMIC_VERIFICATION_BOARDS,
   EDUCATION_BOARDS,
   validateAcademicGroup,
   validateBoard,
@@ -60,12 +66,12 @@ interface AcademicFormState {
 const EMPTY_FORM: AcademicFormState = {
   sscBoard: '',
   sscRoll: '',
-  sscYear: '',
-  sscGroup: '',
+  sscYear: '2024',
+  sscGroup: 'SCIENCE',
   sscGpa: '',
   hscBoard: '',
   hscRoll: '',
-  hscYear: '',
+  hscYear: '2026',
   hscGroup: '',
   hscGpa: '',
 };
@@ -85,10 +91,29 @@ function recordToForm(record: AcademicRecord): AcademicFormState {
   };
 }
 
+function verificationToForm(
+  verification: ApplicantVerificationRecord,
+  fallback?: AcademicRecord | null
+): AcademicFormState {
+  return {
+    sscBoard: verification.ssc.board_name,
+    sscRoll: verification.ssc.roll,
+    sscYear: String(fallback?.sscYear ?? 2024),
+    sscGroup: verification.hscGroup ?? fallback?.sscGroup ?? 'SCIENCE',
+    sscGpa: verification.ssc.gpa.toFixed(2),
+    hscBoard: verification.hsc.board_name,
+    hscRoll: verification.hsc.roll,
+    hscYear: String(fallback?.hscYear ?? 2026),
+    hscGroup: verification.hscGroup ?? fallback?.hscGroup ?? '',
+    hscGpa: verification.hsc.gpa.toFixed(2),
+  };
+}
+
 export function ApplicantEligibilityPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const mountedRef = useRef(true);
+  const apiEnabled = isApiMode();
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -96,6 +121,7 @@ export function ApplicantEligibilityPage() {
   const [cycle, setCycle] = useState<AdmissionCycle | null>(null);
   const [applicant, setApplicant] = useState<Applicant | null>(null);
   const [savedRecord, setSavedRecord] = useState<AcademicRecord | null>(null);
+  const [verification, setVerification] = useState<ApplicantVerificationRecord | null>(null);
   const [existingApp, setExistingApp] = useState<Application | null>(null);
   const [unitResults, setUnitResults] = useState<UnitEligibilityResult[]>([]);
   const [eligibilityLoading, setEligibilityLoading] = useState(false);
@@ -117,34 +143,64 @@ export function ApplicantEligibilityPage() {
     };
   }, []);
 
-  const loadEligibilityResults = useCallback(async (applicantId: string, cycleId: string, preferredProgramId?: string) => {
-    setEligibilityLoading(true);
-    setEligibilityError(null);
-    try {
-      const results = await eligibilityService.evaluateAllUnits(applicantId, cycleId);
-      if (!mountedRef.current) return;
-      setUnitResults(results);
-
-      if (preferredProgramId && results.some((r) => r.program.id === preferredProgramId && r.eligible)) {
-        setSelectedProgramId(preferredProgramId);
-      } else {
-        setSelectedProgramId((prev) => {
-          if (prev && results.some((r) => r.program.id === prev && r.eligible)) {
-            return prev;
+  const loadEligibilityResults = useCallback(
+    async (
+      applicantId: string,
+      cycleId: string,
+      preferredProgramId?: string,
+      hscGroup?: AcademicGroup
+    ) => {
+      setEligibilityLoading(true);
+      setEligibilityError(null);
+      try {
+        let results: UnitEligibilityResult[];
+        if (apiEnabled) {
+          const backendEval = await academicDatasetClientService.evaluateMyEligibility({
+            cycleId,
+            ...(hscGroup ? { hscGroup } : {}),
+          });
+          if (!mountedRef.current) return;
+          if (backendEval.verification) {
+            setVerification(backendEval.verification);
           }
-          return '';
-        });
+          results = backendEval.results.map((item) => ({
+            program: item.program as Program,
+            eligible: item.eligible,
+            reasons: item.reasons,
+          }));
+        } else {
+          results = await eligibilityService.evaluateAllUnits(applicantId, cycleId);
+        }
+        if (!mountedRef.current) return;
+        setUnitResults(results);
+
+        if (
+          preferredProgramId &&
+          results.some((r) => r.program.id === preferredProgramId && r.eligible)
+        ) {
+          setSelectedProgramId(preferredProgramId);
+        } else {
+          setSelectedProgramId((prev) => {
+            if (prev && results.some((r) => r.program.id === prev && r.eligible)) {
+              return prev;
+            }
+            return '';
+          });
+        }
+      } catch (err) {
+        if (mountedRef.current) {
+          setEligibilityError(
+            err instanceof Error ? err.message : 'Unable to evaluate unit eligibility.'
+          );
+        }
+      } finally {
+        if (mountedRef.current) {
+          setEligibilityLoading(false);
+        }
       }
-    } catch {
-      if (mountedRef.current) {
-        setEligibilityError('Unable to evaluate unit eligibility.');
-      }
-    } finally {
-      if (mountedRef.current) {
-        setEligibilityLoading(false);
-      }
-    }
-  }, []);
+    },
+    [apiEnabled]
+  );
 
   const loadPage = useCallback(async () => {
     setLoading(true);
@@ -173,23 +229,39 @@ export function ApplicantEligibilityPage() {
       setCycle(activeCycle);
       setApplicant(profile);
 
-      const [record, app] = await Promise.all([
+      const [record, app, serverVerification] = await Promise.all([
         academicRecordService.getMyAcademicRecord(profile.id),
         activeCycle
           ? applicationService.getMyApplication(profile.id, activeCycle.id)
+          : Promise.resolve(null),
+        apiEnabled
+          ? academicDatasetClientService.getMyVerification().catch(() => null)
           : Promise.resolve(null),
       ]);
       if (!mountedRef.current) return;
 
       setSavedRecord(record);
       setExistingApp(app);
-      if (record) {
+      setVerification(serverVerification);
+
+      if (apiEnabled && serverVerification) {
+        setForm(verificationToForm(serverVerification, record));
+      } else if (record) {
         setForm(recordToForm(record));
       }
 
       setLoading(false);
 
-      if (record && activeCycle) {
+      if (apiEnabled) {
+        if (serverVerification && activeCycle) {
+          await loadEligibilityResults(
+            profile.id,
+            activeCycle.id,
+            app?.programId,
+            serverVerification.hscGroup
+          );
+        }
+      } else if (record && activeCycle) {
         await loadEligibilityResults(profile.id, activeCycle.id, app?.programId);
       }
     } catch {
@@ -198,7 +270,7 @@ export function ApplicantEligibilityPage() {
         setLoading(false);
       }
     }
-  }, [loadEligibilityResults]);
+  }, [apiEnabled, loadEligibilityResults]);
 
   useEffect(() => {
     void loadPage();
@@ -223,9 +295,6 @@ export function ApplicantEligibilityPage() {
     const sscRollErr = validateRollNumber(form.sscRoll, 'SSC roll');
     if (sscRollErr) errors.sscRoll = sscRollErr;
 
-    const sscGroupErr = validateAcademicGroup(form.sscGroup, 'SSC group');
-    if (sscGroupErr) errors.sscGroup = sscGroupErr;
-
     const sscGpaErr = validateGpa(form.sscGpa, 'SSC GPA');
     if (sscGpaErr) errors.sscGpa = sscGpaErr;
 
@@ -235,15 +304,30 @@ export function ApplicantEligibilityPage() {
     const hscRollErr = validateRollNumber(form.hscRoll, 'HSC roll');
     if (hscRollErr) errors.hscRoll = hscRollErr;
 
-    const hscGroupErr = validateAcademicGroup(form.hscGroup, 'HSC group');
-    if (hscGroupErr) errors.hscGroup = hscGroupErr;
-
     const hscGpaErr = validateGpa(form.hscGpa, 'HSC GPA');
     if (hscGpaErr) errors.hscGpa = hscGpaErr;
 
-    const { sscYearError, hscYearError } = validatePassingYears(form.sscYear, form.hscYear);
-    if (sscYearError) errors.sscYear = sscYearError;
-    if (hscYearError) errors.hscYear = hscYearError;
+    if (!apiEnabled) {
+      const sscGroupErr = validateAcademicGroup(form.sscGroup, 'SSC group');
+      if (sscGroupErr) errors.sscGroup = sscGroupErr;
+
+      const hscGroupErr = validateAcademicGroup(form.hscGroup, 'HSC group');
+      if (hscGroupErr) errors.hscGroup = hscGroupErr;
+
+      const { sscYearError, hscYearError } = validatePassingYears(form.sscYear, form.hscYear);
+      if (sscYearError) errors.sscYear = sscYearError;
+      if (hscYearError) errors.hscYear = hscYearError;
+    } else {
+      if (form.hscGroup.trim()) {
+        const hscGroupErr = validateAcademicGroup(form.hscGroup, 'HSC group');
+        if (hscGroupErr) errors.hscGroup = hscGroupErr;
+      }
+      if (form.sscYear.trim() && form.hscYear.trim()) {
+        const { sscYearError, hscYearError } = validatePassingYears(form.sscYear, form.hscYear);
+        if (sscYearError) errors.sscYear = sscYearError;
+        if (hscYearError) errors.hscYear = hscYearError;
+      }
+    }
 
     return errors;
   };
@@ -259,34 +343,99 @@ export function ApplicantEligibilityPage() {
 
     setSavingRecord(true);
     try {
-      const saved = await academicRecordService.saveMyAcademicRecord(
-        applicant.id,
-        {
-          sscBoard: form.sscBoard,
-          sscRoll: form.sscRoll,
-          sscYear: Number(form.sscYear),
-          sscGroup: form.sscGroup as AcademicGroup,
-          sscGpa: Number(form.sscGpa),
-          hscBoard: form.hscBoard,
-          hscRoll: form.hscRoll,
-          hscYear: Number(form.hscYear),
-          hscGroup: form.hscGroup as AcademicGroup,
-          hscGpa: Number(form.hscGpa),
-        },
-        cycle?.id
-      );
-      if (!mountedRef.current) return;
-      setSavedRecord(saved);
-      setForm(recordToForm(saved));
-      toast.success('Academic information saved');
+      if (apiEnabled) {
+        const selectedHscGroup = form.hscGroup.trim()
+          ? (form.hscGroup.trim() as AcademicGroup)
+          : undefined;
 
-      if (cycle) {
-        await loadEligibilityResults(applicant.id, cycle.id, existingApp?.programId);
+        const verifyRes = await academicDatasetClientService.verifyMyAcademicDetails({
+          sscBoard: form.sscBoard.trim(),
+          sscRoll: form.sscRoll.trim(),
+          sscGpa: Number(form.sscGpa),
+          hscBoard: form.hscBoard.trim(),
+          hscRoll: form.hscRoll.trim(),
+          hscGpa: Number(form.hscGpa),
+          ...(selectedHscGroup ? { hscGroup: selectedHscGroup } : {}),
+        });
+        if (!mountedRef.current) return;
+
+        const verified = verifyRes.verification;
+        if (!verifyRes.verified || !verified) {
+          throw new Error(verifyRes.message || 'Academic verification failed.');
+        }
+
+        setVerification(verified);
+
+        const resolvedGroup: AcademicGroup =
+          verified.hscGroup ?? selectedHscGroup ?? savedRecord?.hscGroup ?? 'SCIENCE';
+        const saved = await academicRecordService.saveMyAcademicRecord(
+          applicant.id,
+          {
+            sscBoard: verified.ssc.board_name,
+            sscRoll: verified.ssc.roll,
+            sscYear: Number(form.sscYear) || 2024,
+            sscGroup: resolvedGroup,
+            sscGpa: verified.ssc.gpa,
+            hscBoard: verified.hsc.board_name,
+            hscRoll: verified.hsc.roll,
+            hscYear: Number(form.hscYear) || 2026,
+            hscGroup: resolvedGroup,
+            hscGpa: verified.hsc.gpa,
+          },
+          cycle?.id
+        );
+        if (!mountedRef.current) return;
+        setSavedRecord(saved);
+        setForm(verificationToForm(verified, saved));
+        toast.success('SSC & HSC records verified against official dataset.');
+
+        if (cycle) {
+          await loadEligibilityResults(
+            applicant.id,
+            cycle.id,
+            existingApp?.programId,
+            verified.hscGroup ?? selectedHscGroup
+          );
+        }
+      } else {
+        const saved = await academicRecordService.saveMyAcademicRecord(
+          applicant.id,
+          {
+            sscBoard: form.sscBoard,
+            sscRoll: form.sscRoll,
+            sscYear: Number(form.sscYear),
+            sscGroup: form.sscGroup as AcademicGroup,
+            sscGpa: Number(form.sscGpa),
+            hscBoard: form.hscBoard,
+            hscRoll: form.hscRoll,
+            hscYear: Number(form.hscYear),
+            hscGroup: form.hscGroup as AcademicGroup,
+            hscGpa: Number(form.hscGpa),
+          },
+          cycle?.id
+        );
+        if (!mountedRef.current) return;
+        setSavedRecord(saved);
+        setForm(recordToForm(saved));
+        toast.success('Academic information saved');
+
+        if (cycle) {
+          await loadEligibilityResults(applicant.id, cycle.id, existingApp?.programId);
+        }
       }
     } catch (err) {
       if (mountedRef.current) {
+        if (err instanceof ApiError && err.fieldErrors) {
+          setFieldErrors((prev) => ({
+            ...prev,
+            ...(err.fieldErrors as Partial<Record<keyof AcademicFormState, string>>),
+          }));
+        }
+        if (apiEnabled) {
+          setUnitResults([]);
+        }
         setSaveError(
-          err instanceof Error ? err.message : 'Unable to save academic information.'
+          err instanceof Error ? err.message : 'Unable to verify academic information.'
         );
       }
     } finally {
@@ -328,7 +477,10 @@ export function ApplicantEligibilityPage() {
     }
   };
 
-  const boardOptions = EDUCATION_BOARDS.map((b) => ({ value: b, label: b }));
+  const boardOptions = (apiEnabled ? ACADEMIC_VERIFICATION_BOARDS : EDUCATION_BOARDS).map((b) => ({
+    value: b,
+    label: b,
+  }));
   const groupOptions = ACADEMIC_GROUPS.map((g) => ({ value: g.value, label: g.label }));
 
   const existingProgramName =
@@ -336,7 +488,9 @@ export function ApplicantEligibilityPage() {
 
   const canSelectUnit = !existingApp || existingApp.status === 'DRAFT';
   const eligibleUnitsCount = unitResults.filter((r) => r.eligible).length;
+  const hasVerifiedRecord = apiEnabled ? Boolean(verification) : Boolean(savedRecord);
   const canContinue =
+    hasVerifiedRecord &&
     Boolean(selectedProgramId) &&
     cycleWindow.open &&
     canSelectUnit &&
@@ -373,11 +527,11 @@ export function ApplicantEligibilityPage() {
           ]}
         />
         <h1 className="text-2xl font-bold tracking-tight text-cou-text-main">
-          Academic Eligibility Check
+          Academic Verification &amp; Eligibility Check
         </h1>
         <p className="text-sm text-cou-text-muted tabular-nums">
-          Admission Cycle {cycle.name} · Enter your SSC and HSC records to evaluate eligible
-          units and select one unit for your application.
+          Admission Cycle {cycle.name} · Verify your SSC and HSC board records against official
+          academic data to evaluate eligible units and select one unit for your application.
         </p>
       </header>
 
@@ -405,8 +559,8 @@ export function ApplicantEligibilityPage() {
         </Alert>
       )}
 
-      {/* Step 1: Academic Information */}
-      <Card banner="Step 1: Academic Information">
+      {/* Step 1: Academic Verification */}
+      <Card banner="Step 1: Academic Verification (SSC & HSC)">
         <div className="space-y-5">
           {isLocked && (
             <Alert
@@ -415,7 +569,19 @@ export function ApplicantEligibilityPage() {
             />
           )}
 
-          {saveError && <Alert variant="error" message={saveError} />}
+          {apiEnabled && verification && (
+            <Alert
+              variant="success"
+              title={`Verified against Official Academic Dataset (${verification.student_id})`}
+              message={`SSC (${verification.ssc.board_name} · Roll ${verification.ssc.roll} · GPA ${verification.ssc.gpa.toFixed(
+                2
+              )}) and HSC (${verification.hsc.board_name} · Roll ${
+                verification.hsc.roll
+              } · GPA ${verification.hsc.gpa.toFixed(2)}) matched official board records.`}
+            />
+          )}
+
+          {saveError && <Alert variant="error" title="Academic Verification Failed" message={saveError} />}
 
           <form onSubmit={(e) => void handleSaveAcademic(e)} noValidate className="space-y-6">
             {/* SSC Section */}
@@ -425,7 +591,7 @@ export function ApplicantEligibilityPage() {
               </h3>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 <Select
-                  label="SSC Board"
+                  label="SSC Education Board"
                   required
                   disabled={isLocked}
                   placeholder="Select board"
@@ -443,28 +609,7 @@ export function ApplicantEligibilityPage() {
                   value={form.sscRoll}
                   onChange={(e) => updateField('sscRoll', e.target.value)}
                   error={fieldErrors.sscRoll}
-                  placeholder="e.g. 123456"
-                />
-                <TextInput
-                  label="SSC Passing Year"
-                  required
-                  readOnly={isLocked}
-                  inputMode="numeric"
-                  tabular
-                  value={form.sscYear}
-                  onChange={(e) => updateField('sscYear', e.target.value)}
-                  error={fieldErrors.sscYear}
-                  placeholder="e.g. 2024"
-                />
-                <Select
-                  label="SSC Group"
-                  required
-                  disabled={isLocked}
-                  placeholder="Select group"
-                  value={form.sscGroup}
-                  onChange={(e) => updateField('sscGroup', e.target.value)}
-                  options={groupOptions}
-                  error={fieldErrors.sscGroup}
+                  placeholder="e.g. 100137"
                 />
                 <TextInput
                   label="SSC GPA (out of 5.00)"
@@ -475,8 +620,33 @@ export function ApplicantEligibilityPage() {
                   value={form.sscGpa}
                   onChange={(e) => updateField('sscGpa', e.target.value)}
                   error={fieldErrors.sscGpa}
-                  placeholder="e.g. 4.85"
+                  placeholder="e.g. 5.00"
                 />
+                {!apiEnabled && (
+                  <>
+                    <TextInput
+                      label="SSC Passing Year"
+                      required
+                      readOnly={isLocked}
+                      inputMode="numeric"
+                      tabular
+                      value={form.sscYear}
+                      onChange={(e) => updateField('sscYear', e.target.value)}
+                      error={fieldErrors.sscYear}
+                      placeholder="e.g. 2024"
+                    />
+                    <Select
+                      label="SSC Group"
+                      required
+                      disabled={isLocked}
+                      placeholder="Select group"
+                      value={form.sscGroup}
+                      onChange={(e) => updateField('sscGroup', e.target.value)}
+                      options={groupOptions}
+                      error={fieldErrors.sscGroup}
+                    />
+                  </>
+                )}
               </div>
             </div>
 
@@ -487,7 +657,7 @@ export function ApplicantEligibilityPage() {
               </h3>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 <Select
-                  label="HSC Board"
+                  label="HSC Education Board"
                   required
                   disabled={isLocked}
                   placeholder="Select board"
@@ -505,28 +675,7 @@ export function ApplicantEligibilityPage() {
                   value={form.hscRoll}
                   onChange={(e) => updateField('hscRoll', e.target.value)}
                   error={fieldErrors.hscRoll}
-                  placeholder="e.g. 654321"
-                />
-                <TextInput
-                  label="HSC Passing Year"
-                  required
-                  readOnly={isLocked}
-                  inputMode="numeric"
-                  tabular
-                  value={form.hscYear}
-                  onChange={(e) => updateField('hscYear', e.target.value)}
-                  error={fieldErrors.hscYear}
-                  placeholder="e.g. 2026"
-                />
-                <Select
-                  label="HSC Group"
-                  required
-                  disabled={isLocked}
-                  placeholder="Select group"
-                  value={form.hscGroup}
-                  onChange={(e) => updateField('hscGroup', e.target.value)}
-                  options={groupOptions}
-                  error={fieldErrors.hscGroup}
+                  placeholder="e.g. 200173"
                 />
                 <TextInput
                   label="HSC GPA (out of 5.00)"
@@ -537,17 +686,46 @@ export function ApplicantEligibilityPage() {
                   value={form.hscGpa}
                   onChange={(e) => updateField('hscGpa', e.target.value)}
                   error={fieldErrors.hscGpa}
-                  placeholder="e.g. 4.75"
+                  placeholder="e.g. 5.00"
                 />
+                <Select
+                  label={apiEnabled ? 'HSC Academic Group (Optional)' : 'HSC Group'}
+                  required={!apiEnabled}
+                  disabled={isLocked}
+                  placeholder={apiEnabled ? 'Optional — select for group rules' : 'Select group'}
+                  value={form.hscGroup}
+                  onChange={(e) => updateField('hscGroup', e.target.value)}
+                  options={groupOptions}
+                  error={fieldErrors.hscGroup}
+                />
+                {!apiEnabled && (
+                  <TextInput
+                    label="HSC Passing Year"
+                    required
+                    readOnly={isLocked}
+                    inputMode="numeric"
+                    tabular
+                    value={form.hscYear}
+                    onChange={(e) => updateField('hscYear', e.target.value)}
+                    error={fieldErrors.hscYear}
+                    placeholder="e.g. 2026"
+                  />
+                )}
               </div>
             </div>
 
             {!isLocked && (
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-cou-border pt-4">
                 <p className="text-xs text-cou-text-muted tabular-nums">
-                  {savedRecord
-                    ? `Saved Combined GPA: ${(savedRecord.sscGpa + savedRecord.hscGpa).toFixed(2)}`
-                    : 'Save your academic information to view eligible admission units.'}
+                  {apiEnabled
+                    ? verification
+                      ? `Verified Combined GPA: ${(
+                          verification.ssc.gpa + verification.hsc.gpa
+                        ).toFixed(2)}`
+                      : 'Your SSC & HSC details will be verified against official backend academic records.'
+                    : savedRecord
+                      ? `Saved Combined GPA: ${(savedRecord.sscGpa + savedRecord.hscGpa).toFixed(2)}`
+                      : 'Save your academic information to view eligible admission units.'}
                 </p>
                 <Button
                   type="submit"
@@ -555,7 +733,14 @@ export function ApplicantEligibilityPage() {
                   loading={savingRecord}
                   className="w-full sm:w-auto"
                 >
-                  {savingRecord ? 'Saving...' : 'Save & Check Eligibility'}
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {savingRecord
+                      ? 'Verifying...'
+                      : apiEnabled
+                        ? 'Verify & Check Eligibility'
+                        : 'Save & Check Eligibility'}
+                  </span>
                 </Button>
               </div>
             )}
@@ -564,14 +749,21 @@ export function ApplicantEligibilityPage() {
       </Card>
 
       {/* Step 2: Eligibility Result */}
-      {savedRecord && (
-        <Card banner="Step 2: Eligibility Result">
+      {hasVerifiedRecord && (
+        <Card banner="Step 2: Admission Eligibility Evaluation">
           {eligibilityLoading ? (
             <LoadingState rows={3} label="Evaluating unit eligibility..." />
           ) : eligibilityError ? (
             <ErrorState
               message={eligibilityError}
-              onRetry={() => void loadEligibilityResults(applicant!.id, cycle.id, existingApp?.programId)}
+              onRetry={() =>
+                void loadEligibilityResults(
+                  applicant!.id,
+                  cycle.id,
+                  existingApp?.programId,
+                  verification?.hscGroup
+                )
+              }
             />
           ) : unitResults.length === 0 ? (
             <EmptyState
@@ -593,8 +785,8 @@ export function ApplicantEligibilityPage() {
               {proceedError && <Alert variant="error" message={proceedError} />}
 
               <p className="text-sm text-cou-text-muted">
-                Select one eligible unit below to start your application. You may submit only one
-                application per admission cycle.
+                Eligibility below is computed strictly from your verified backend academic record.
+                Select one eligible unit to continue your application.
               </p>
 
               <div
@@ -688,7 +880,7 @@ export function ApplicantEligibilityPage() {
               {eligibleUnitsCount === 0 && (
                 <Alert
                   variant="error"
-                  message="Based on your saved academic record, you do not meet the criteria for any active unit in this cycle."
+                  message="Based on your verified academic record, you do not meet the criteria for any active unit in this cycle."
                 />
               )}
 

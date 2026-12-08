@@ -12,12 +12,34 @@ import { createRequireAuth } from '../middleware/auth.ts';
 import { requireRole } from '../middleware/role.ts';
 import { validateBody } from '../middleware/validateRequest.ts';
 import { toPublicUser, type ServerRepositories } from '../repositories/index.ts';
+import { academicVerificationService } from '../services/academicVerificationService.ts';
 import { serverAdmitCardService } from '../services/admitCardService.ts';
 import { serverResultService } from '../services/resultService.ts';
 import { serverSeatPlanService } from '../services/seatPlanService.ts';
 import { notFound, unauthorized } from '../utils/AppError.ts';
 
 const ALLOWED_QUOTAS = new Set<string>(['General', ...QUOTA_OPTIONS]);
+
+const verifyAcademicSchema = z
+  .object({
+    sscBoard: z.string().trim().min(1, 'SSC board is required.'),
+    sscRoll: z.string().trim().min(1, 'SSC roll number is required.'),
+    sscGpa: z.number({ error: 'SSC GPA must be a valid number between 0.00 and 5.00.' }),
+    hscBoard: z.string().trim().min(1, 'HSC board is required.'),
+    hscRoll: z.string().trim().min(1, 'HSC roll number is required.'),
+    hscGpa: z.number({ error: 'HSC GPA must be a valid number between 0.00 and 5.00.' }),
+    hscGroup: z.enum(['SCIENCE', 'HUMANITIES', 'BUSINESS']).optional(),
+  })
+  .strict();
+
+const evaluateEligibilitySchema = z
+  .object({
+    cycleId: z.string().trim().min(1).optional(),
+    hscGroup: z.enum(['SCIENCE', 'HUMANITIES', 'BUSINESS']).optional(),
+  })
+  .strict()
+  .optional()
+  .default({});
 
 const updateProfileSchema = z
   .object({
@@ -219,6 +241,73 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
       next(error);
     }
   });
+
+  router.get('/academic-verification', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const applicantId = req.user?.applicantId;
+      if (!applicantId) {
+        throw unauthorized('Applicant profile not found.');
+      }
+      const verification = await academicVerificationService.getMyVerification(
+        repos,
+        applicantId
+      );
+      res.json({ verification });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    '/academic-verification/verify',
+    validateBody(verifyAcademicSchema),
+    async (req, res, next) => {
+      try {
+        const applicantId = req.user?.applicantId;
+        if (!applicantId) {
+          throw unauthorized('Applicant profile not found.');
+        }
+        const body = req.body as z.infer<typeof verifyAcademicSchema>;
+        const result = await academicVerificationService.verifyAcademicDetails(
+          repos,
+          appEnv,
+          applicantId,
+          body
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/eligibility/evaluate',
+    validateBody(evaluateEligibilitySchema),
+    async (req, res, next) => {
+      try {
+        res.set('Cache-Control', 'no-store');
+        const applicantId = req.user?.applicantId;
+        if (!applicantId) {
+          throw unauthorized('Applicant profile not found.');
+        }
+        const body = (req.body ?? {}) as z.infer<typeof evaluateEligibilitySchema>;
+        const evaluation = await academicVerificationService.evaluateEligibilityForApplicant(
+          repos,
+          appEnv,
+          applicantId,
+          {
+            cycleId: body.cycleId,
+            hscGroup: body.hscGroup,
+          }
+        );
+        res.json(evaluation);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   return router;
 }

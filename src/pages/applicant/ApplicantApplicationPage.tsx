@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, ShieldCheck } from 'lucide-react';
 import type {
+  AcademicGroup,
   AcademicRecord,
   AdmissionCycle,
   Applicant,
+  ApplicantVerificationRecord,
   Application,
   ApplicationFormData,
   Program,
   User,
 } from '../../data/types';
+import { isApiMode } from '../../config/dataSource';
+import { ApiError } from '../../lib/apiClient';
 import {
   Alert,
   Breadcrumb,
@@ -29,6 +33,10 @@ import {
   TextInput,
   useToast,
 } from '../../components';
+import {
+  academicDatasetClientService,
+  type BackendEligibilityEvaluationResult,
+} from '../../services/academicDatasetClientService';
 import { academicRecordService } from '../../services/academicRecordService';
 import { applicantProfileService } from '../../services/applicantProfileService';
 import {
@@ -41,7 +49,15 @@ import { authService } from '../../services/authService';
 import { cycleService } from '../../services/cycleService';
 import { evaluateEligibility } from '../../services/eligibilityEngine';
 import { programService } from '../../services/programService';
-import { QUOTA_OPTIONS } from '../../services/validators';
+import {
+  ACADEMIC_GROUPS,
+  ACADEMIC_VERIFICATION_BOARDS,
+  QUOTA_OPTIONS,
+  validateAcademicGroup,
+  validateBoard,
+  validateGpa,
+  validateRollNumber,
+} from '../../services/validators';
 
 const GENDER_OPTIONS = [
   { value: 'Male', label: 'Male' },
@@ -59,6 +75,26 @@ const BLOOD_GROUP_OPTIONS = [
   { value: 'O+', label: 'O+' },
   { value: 'O-', label: 'O-' },
 ];
+
+interface VerifyInlineState {
+  sscBoard: string;
+  sscRoll: string;
+  sscGpa: string;
+  hscBoard: string;
+  hscRoll: string;
+  hscGpa: string;
+  hscGroup: string;
+}
+
+const EMPTY_VERIFY_STATE: VerifyInlineState = {
+  sscBoard: '',
+  sscRoll: '',
+  sscGpa: '',
+  hscBoard: '',
+  hscRoll: '',
+  hscGpa: '',
+  hscGroup: '',
+};
 
 function formatTimeHHMM(isoOrDate: string | Date): string {
   const date = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
@@ -112,15 +148,28 @@ export function ApplicantApplicationPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const mountedRef = useRef(true);
+  const apiEnabled = isApiMode();
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
+  const [applicant, setApplicant] = useState<Applicant | null>(null);
   const [cycle, setCycle] = useState<AdmissionCycle | null>(null);
   const [application, setApplication] = useState<Application | null>(null);
   const [program, setProgram] = useState<Program | null>(null);
   const [academicRecord, setAcademicRecord] = useState<AcademicRecord | null>(null);
+
+  // Authoritative backend academic verification state
+  const [verification, setVerification] = useState<ApplicantVerificationRecord | null>(null);
+  const [backendEval, setBackendEval] = useState<BackendEligibilityEvaluationResult | null>(null);
+  const [showVerifyForm, setShowVerifyForm] = useState(false);
+  const [verifyForm, setVerifyForm] = useState<VerifyInlineState>(EMPTY_VERIFY_STATE);
+  const [verifyFieldErrors, setVerifyFieldErrors] = useState<
+    Partial<Record<keyof VerifyInlineState, string>>
+  >({});
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
 
   const [form, setForm] = useState<ApplicationFormData>({
     dateOfBirth: '',
@@ -181,33 +230,70 @@ export function ApplicantApplicationPage() {
         return;
       }
 
-      const applicant = await applicantProfileService.getApplicantByUserId(currentUser.id);
+      const appProfile = await applicantProfileService.getApplicantByUserId(currentUser.id);
       if (!mountedRef.current) return;
-      if (!applicant) {
+      if (!appProfile) {
         setLoadError('Applicant profile could not be loaded.');
         setLoading(false);
         return;
       }
 
       setUser(currentUser);
+      setApplicant(appProfile);
       setCycle(activeCycle);
 
-      const [app, record] = await Promise.all([
+      const [app, record, serverVerification] = await Promise.all([
         activeCycle
-          ? applicationService.getMyApplication(applicant.id, activeCycle.id)
+          ? applicationService.getMyApplication(appProfile.id, activeCycle.id)
           : Promise.resolve(null),
-        academicRecordService.getMyAcademicRecord(applicant.id),
+        academicRecordService.getMyAcademicRecord(appProfile.id),
+        apiEnabled
+          ? academicDatasetClientService.getMyVerification().catch(() => null)
+          : Promise.resolve(null),
       ]);
       if (!mountedRef.current) return;
 
       setAcademicRecord(record);
       setApplication(app);
+      setVerification(serverVerification);
+
+      if (apiEnabled) {
+        if (serverVerification) {
+          setVerifyForm({
+            sscBoard: serverVerification.ssc.board_name,
+            sscRoll: serverVerification.ssc.roll,
+            sscGpa: serverVerification.ssc.gpa.toFixed(2),
+            hscBoard: serverVerification.hsc.board_name,
+            hscRoll: serverVerification.hsc.roll,
+            hscGpa: serverVerification.hsc.gpa.toFixed(2),
+            hscGroup: serverVerification.hscGroup ?? '',
+          });
+          setShowVerifyForm(false);
+
+          if (activeCycle) {
+            const evalRes = await academicDatasetClientService
+              .evaluateMyEligibility({
+                cycleId: activeCycle.id,
+                ...(serverVerification.hscGroup
+                  ? { hscGroup: serverVerification.hscGroup }
+                  : {}),
+              })
+              .catch(() => null);
+            if (mountedRef.current) {
+              setBackendEval(evalRes);
+            }
+          }
+        } else {
+          setShowVerifyForm(true);
+          setBackendEval(null);
+        }
+      }
 
       if (app) {
         const prog = await programService.getProgramById(app.programId);
         if (!mountedRef.current) return;
         setProgram(prog);
-        setForm(initialFormFromData(app, applicant));
+        setForm(initialFormFromData(app, appProfile));
         setSavedAtLabel(formatTimeHHMM(app.updatedAt));
       }
 
@@ -219,11 +305,116 @@ export function ApplicantApplicationPage() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [apiEnabled]);
 
   useEffect(() => {
     void loadPage();
   }, [loadPage]);
+
+  const updateVerifyField = (key: keyof VerifyInlineState, value: string) => {
+    setVerifyForm((prev) => ({ ...prev, [key]: value }));
+    if (verifyFieldErrors[key]) {
+      setVerifyFieldErrors((prev) => ({ ...prev, [key]: undefined }));
+    }
+  };
+
+  const handleVerifyInApplication = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!applicant || !apiEnabled) return;
+
+    setVerifyError(null);
+    const errors: Partial<Record<keyof VerifyInlineState, string>> = {};
+    const sscBoardErr = validateBoard(verifyForm.sscBoard, 'SSC board');
+    if (sscBoardErr) errors.sscBoard = sscBoardErr;
+    const sscRollErr = validateRollNumber(verifyForm.sscRoll, 'SSC roll');
+    if (sscRollErr) errors.sscRoll = sscRollErr;
+    const sscGpaErr = validateGpa(verifyForm.sscGpa, 'SSC GPA');
+    if (sscGpaErr) errors.sscGpa = sscGpaErr;
+    const hscBoardErr = validateBoard(verifyForm.hscBoard, 'HSC board');
+    if (hscBoardErr) errors.hscBoard = hscBoardErr;
+    const hscRollErr = validateRollNumber(verifyForm.hscRoll, 'HSC roll');
+    if (hscRollErr) errors.hscRoll = hscRollErr;
+    const hscGpaErr = validateGpa(verifyForm.hscGpa, 'HSC GPA');
+    if (hscGpaErr) errors.hscGpa = hscGpaErr;
+    if (verifyForm.hscGroup.trim()) {
+      const grpErr = validateAcademicGroup(verifyForm.hscGroup, 'HSC group');
+      if (grpErr) errors.hscGroup = grpErr;
+    }
+
+    setVerifyFieldErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
+    setVerifying(true);
+    try {
+      const selectedGroup = verifyForm.hscGroup.trim()
+        ? (verifyForm.hscGroup.trim() as AcademicGroup)
+        : undefined;
+
+      const verifyRes = await academicDatasetClientService.verifyMyAcademicDetails({
+        sscBoard: verifyForm.sscBoard.trim(),
+        sscRoll: verifyForm.sscRoll.trim(),
+        sscGpa: Number(verifyForm.sscGpa),
+        hscBoard: verifyForm.hscBoard.trim(),
+        hscRoll: verifyForm.hscRoll.trim(),
+        hscGpa: Number(verifyForm.hscGpa),
+        ...(selectedGroup ? { hscGroup: selectedGroup } : {}),
+      });
+      if (!mountedRef.current) return;
+
+      const verified = verifyRes.verification;
+      if (!verifyRes.verified || !verified) {
+        throw new Error(verifyRes.message || 'Academic verification failed.');
+      }
+
+      const evalRes = await academicDatasetClientService.evaluateMyEligibility({
+        cycleId: cycle?.id,
+        ...(selectedGroup ? { hscGroup: selectedGroup } : {}),
+      });
+      if (!mountedRef.current) return;
+
+      setVerification(verified);
+      setBackendEval(evalRes);
+      setShowVerifyForm(false);
+
+      const resolvedGroup: AcademicGroup =
+        verified.hscGroup ?? selectedGroup ?? academicRecord?.hscGroup ?? 'SCIENCE';
+      const synced = await academicRecordService.saveMyAcademicRecord(
+        applicant.id,
+        {
+          sscBoard: verified.ssc.board_name,
+          sscRoll: verified.ssc.roll,
+          sscYear: academicRecord?.sscYear ?? 2024,
+          sscGroup: resolvedGroup,
+          sscGpa: verified.ssc.gpa,
+          hscBoard: verified.hsc.board_name,
+          hscRoll: verified.hsc.roll,
+          hscYear: academicRecord?.hscYear ?? 2026,
+          hscGroup: resolvedGroup,
+          hscGpa: verified.hsc.gpa,
+        },
+        cycle?.id
+      );
+      if (!mountedRef.current) return;
+      setAcademicRecord(synced);
+
+      toast.success('Academic records verified and eligibility updated from backend.');
+    } catch (err) {
+      if (!mountedRef.current) return;
+      if (err instanceof ApiError && err.fieldErrors) {
+        setVerifyFieldErrors((prev) => ({
+          ...prev,
+          ...(err.fieldErrors as Partial<Record<keyof VerifyInlineState, string>>),
+        }));
+      }
+      setVerifyError(
+        err instanceof Error ? err.message : 'Unable to verify SSC & HSC records.'
+      );
+    } finally {
+      if (mountedRef.current) {
+        setVerifying(false);
+      }
+    }
+  };
 
   const updateFormField = <K extends keyof ApplicationFormData>(
     key: K,
@@ -288,11 +479,40 @@ export function ApplicantApplicationPage() {
   const cycleWindow = isCycleOpenForApplication(cycle);
 
   const eligibilityCheck = useMemo(() => {
+    if (apiEnabled) {
+      if (!verification) {
+        return {
+          eligible: false,
+          reasons: ['Verify your SSC and HSC records against official data above before submitting.'],
+        };
+      }
+      if (!program) {
+        return { eligible: false, reasons: ['Program details missing.'] };
+      }
+      if (!backendEval) {
+        return {
+          eligible: false,
+          reasons: ['Backend eligibility evaluation is pending. Click Verify Academic Record above.'],
+        };
+      }
+      const matchedUnit = backendEval.results.find((r) => r.program.id === program.id);
+      if (!matchedUnit) {
+        return {
+          eligible: false,
+          reasons: ['Selected unit was not found in backend eligibility evaluation.'],
+        };
+      }
+      return {
+        eligible: matchedUnit.eligible,
+        reasons: matchedUnit.reasons,
+      };
+    }
+
     if (!academicRecord || !program) {
       return { eligible: false, reasons: ['Academic record or program details missing.'] };
     }
     return evaluateEligibility(academicRecord, program);
-  }, [academicRecord, program]);
+  }, [academicRecord, apiEnabled, backendEval, program, verification]);
 
   const profileValidationErrors = useMemo(
     () => validateApplicationFormFields(user?.fullName ?? '', form),
@@ -303,6 +523,7 @@ export function ApplicantApplicationPage() {
   const canSubmit =
     Boolean(application && application.status === 'DRAFT') &&
     cycleWindow.open &&
+    (!apiEnabled || Boolean(verification)) &&
     eligibilityCheck.eligible &&
     isProfileComplete;
 
@@ -310,17 +531,31 @@ export function ApplicantApplicationPage() {
     if (!cycleWindow.open) {
       return cycleWindow.reason ?? 'The admission cycle is closed.';
     }
+    if (apiEnabled && !verification) {
+      return 'Complete SSC and HSC academic verification in Section 2 before submitting your application.';
+    }
     if (!eligibilityCheck.eligible) {
-      return `You are no longer eligible for this unit: ${eligibilityCheck.reasons.join(' ')}`;
+      return `You are not eligible for this unit: ${eligibilityCheck.reasons.join(' ')}`;
     }
     if (!isProfileComplete) {
       return 'Complete all required personal, guardian, address, and quota fields before submitting.';
     }
     return null;
-  }, [cycleWindow.open, cycleWindow.reason, eligibilityCheck, isProfileComplete]);
+  }, [
+    apiEnabled,
+    cycleWindow.open,
+    cycleWindow.reason,
+    eligibilityCheck,
+    isProfileComplete,
+    verification,
+  ]);
 
   const handleOpenSubmitConfirm = async () => {
     setActionError(null);
+    if (apiEnabled && !verification) {
+      setActionError('Academic verification is required before submitting your application.');
+      return;
+    }
     const errors = validateApplicationFormFields(user?.fullName ?? '', form);
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -335,9 +570,29 @@ export function ApplicantApplicationPage() {
 
   const handleConfirmSubmit = async () => {
     if (!application) return;
+    if (apiEnabled && !verification) {
+      setConfirmOpen(false);
+      setActionError('Academic verification is required before submitting your application.');
+      return;
+    }
     setSubmitting(true);
     setActionError(null);
     try {
+      if (apiEnabled) {
+        // Re-evaluate directly against backend records to guarantee verified GPAs were not bypassed
+        const freshEval = await academicDatasetClientService.evaluateMyEligibility({
+          cycleId: cycle?.id,
+          ...(verification?.hscGroup ? { hscGroup: verification.hscGroup } : {}),
+        });
+        const unitEval = freshEval.results.find((r) => r.program.id === application.programId);
+        if (!freshEval.verified || !unitEval?.eligible) {
+          throw new Error(
+            unitEval?.reasons.join(' ') ||
+              'Verified academic eligibility check failed for this unit.'
+          );
+        }
+      }
+
       await applicationService.saveDraft(application.id, form);
       await applicationService.submitApplication(application.id);
       if (!mountedRef.current) return;
@@ -378,7 +633,7 @@ export function ApplicantApplicationPage() {
         <Card banner="Application Form">
           <EmptyState
             title="Check your eligibility first"
-            description="Save your SSC and HSC academic information and select an eligible unit before filling out your application."
+            description="Verify your SSC and HSC academic information and select an eligible unit before filling out your application."
             action={
               <Link
                 to="/applicant/eligibility"
@@ -395,7 +650,7 @@ export function ApplicantApplicationPage() {
 
   // Submitted or later status: read-only summary
   if (application.status !== 'DRAFT') {
-    const nextAction = getNextAction(application, Boolean(academicRecord));
+    const nextAction = getNextAction(application, Boolean(academicRecord || verification));
     const snap = application.formSnapshot;
 
     return (
@@ -437,6 +692,19 @@ export function ApplicantApplicationPage() {
                 label="Submitted Date"
                 value={formatDateTime(application.submittedAt)}
               />
+              {verification && (
+                <>
+                  <InfoRow label="Verified Student ID" value={verification.student_id} />
+                  <InfoRow
+                    label="Verified SSC"
+                    value={`${verification.ssc.board_name} · Roll ${verification.ssc.roll} · GPA ${verification.ssc.gpa.toFixed(2)}`}
+                  />
+                  <InfoRow
+                    label="Verified HSC"
+                    value={`${verification.hsc.board_name} · Roll ${verification.hsc.roll} · GPA ${verification.hsc.gpa.toFixed(2)}`}
+                  />
+                </>
+              )}
               <InfoRow label="Applicant Name" value={user?.fullName ?? '—'} tabular={false} />
               {snap && (
                 <>
@@ -464,6 +732,9 @@ export function ApplicantApplicationPage() {
     );
   }
 
+  const verifyBoardOptions = ACADEMIC_VERIFICATION_BOARDS.map((b) => ({ value: b, label: b }));
+  const verifyGroupOptions = ACADEMIC_GROUPS.map((g) => ({ value: g.value, label: g.label }));
+
   // DRAFT state: multi-section editable application form
   return (
     <div className="space-y-6 pb-24 md:pb-0">
@@ -476,7 +747,7 @@ export function ApplicantApplicationPage() {
         />
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="text-2xl font-bold tracking-tight text-cou-text-main">
-            Application Form
+            Admission Application Form
           </h1>
           <p className="text-xs font-medium text-cou-text-muted tabular-nums">
             Draft {application.applicationNo}
@@ -519,6 +790,172 @@ export function ApplicantApplicationPage() {
           </Link>
         </div>
       </Card>
+
+      {/* Academic Verification Integrated into Admission Form */}
+      {apiEnabled && (
+        <Card banner="Academic Verification (SSC & HSC)">
+          <div className="space-y-4">
+            {verification && !showVerifyForm ? (
+              <div className="space-y-4">
+                <Alert
+                  variant={eligibilityCheck.eligible ? 'success' : 'error'}
+                  title={
+                    eligibilityCheck.eligible
+                      ? `Academic Records Verified (${verification.student_id}) — Eligible for Unit ${program?.unitCode ?? ''}`
+                      : `Academic Records Verified (${verification.student_id}) — Ineligible for Unit ${program?.unitCode ?? ''}`
+                  }
+                  message={
+                    eligibilityCheck.eligible
+                      ? `Verified on ${formatDateTime(
+                          verification.verifiedAt
+                        )}. Authoritative GPAs loaded from backend official records.`
+                      : eligibilityCheck.reasons.join(' ')
+                  }
+                />
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div className="rounded-[4px] border border-cou-border bg-cou-bg-page p-3.5 text-xs">
+                    <p className="font-semibold text-cou-blue-dark">Verified SSC</p>
+                    <p className="mt-1 font-medium text-cou-text-main tabular-nums">
+                      {verification.ssc.board_name} · Roll {verification.ssc.roll}
+                    </p>
+                    <p className="mt-0.5 text-cou-text-muted tabular-nums">
+                      GPA: <strong className="text-cou-text-main">{verification.ssc.gpa.toFixed(2)}</strong>
+                    </p>
+                  </div>
+                  <div className="rounded-[4px] border border-cou-border bg-cou-bg-page p-3.5 text-xs">
+                    <p className="font-semibold text-cou-blue-dark">Verified HSC</p>
+                    <p className="mt-1 font-medium text-cou-text-main tabular-nums">
+                      {verification.hsc.board_name} · Roll {verification.hsc.roll}
+                    </p>
+                    <p className="mt-0.5 text-cou-text-muted tabular-nums">
+                      GPA: <strong className="text-cou-text-main">{verification.hsc.gpa.toFixed(2)}</strong>
+                    </p>
+                  </div>
+                  <div className="rounded-[4px] border border-cou-border bg-cou-bg-page p-3.5 text-xs flex flex-col justify-between">
+                    <div>
+                      <p className="font-semibold text-cou-blue-dark">Combined GPA</p>
+                      <p className="mt-1 text-base font-bold text-cou-text-main tabular-nums">
+                        {(verification.ssc.gpa + verification.hsc.gpa).toFixed(2)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowVerifyForm(true)}
+                      className="mt-2 self-start text-xs font-semibold text-cou-blue hover:underline"
+                    >
+                      Re-verify academic details
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleVerifyInApplication(e)} noValidate className="space-y-4">
+                {!verification && (
+                  <Alert
+                    variant="warning"
+                    title="Verification Required"
+                    message="Enter your exact SSC and HSC Education Board, Roll Number, and GPA as recorded by your institution. Backend verification is mandatory before submitting."
+                  />
+                )}
+
+                {verifyError && (
+                  <Alert variant="error" title="Verification Error" message={verifyError} />
+                )}
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <Select
+                    label="SSC Education Board"
+                    required
+                    placeholder="Select SSC board"
+                    value={verifyForm.sscBoard}
+                    onChange={(e) => updateVerifyField('sscBoard', e.target.value)}
+                    options={verifyBoardOptions}
+                    error={verifyFieldErrors.sscBoard}
+                  />
+                  <TextInput
+                    label="SSC Roll"
+                    required
+                    inputMode="numeric"
+                    tabular
+                    value={verifyForm.sscRoll}
+                    onChange={(e) => updateVerifyField('sscRoll', e.target.value)}
+                    error={verifyFieldErrors.sscRoll}
+                    placeholder="e.g. 100137"
+                  />
+                  <TextInput
+                    label="SSC GPA"
+                    required
+                    inputMode="decimal"
+                    tabular
+                    value={verifyForm.sscGpa}
+                    onChange={(e) => updateVerifyField('sscGpa', e.target.value)}
+                    error={verifyFieldErrors.sscGpa}
+                    placeholder="e.g. 5.00"
+                  />
+                  <Select
+                    label="HSC Education Board"
+                    required
+                    placeholder="Select HSC board"
+                    value={verifyForm.hscBoard}
+                    onChange={(e) => updateVerifyField('hscBoard', e.target.value)}
+                    options={verifyBoardOptions}
+                    error={verifyFieldErrors.hscBoard}
+                  />
+                  <TextInput
+                    label="HSC Roll"
+                    required
+                    inputMode="numeric"
+                    tabular
+                    value={verifyForm.hscRoll}
+                    onChange={(e) => updateVerifyField('hscRoll', e.target.value)}
+                    error={verifyFieldErrors.hscRoll}
+                    placeholder="e.g. 200173"
+                  />
+                  <TextInput
+                    label="HSC GPA"
+                    required
+                    inputMode="decimal"
+                    tabular
+                    value={verifyForm.hscGpa}
+                    onChange={(e) => updateVerifyField('hscGpa', e.target.value)}
+                    error={verifyFieldErrors.hscGpa}
+                    placeholder="e.g. 5.00"
+                  />
+                  <Select
+                    label="HSC Group (Optional)"
+                    placeholder="Select group for unit check"
+                    value={verifyForm.hscGroup}
+                    onChange={(e) => updateVerifyField('hscGroup', e.target.value)}
+                    options={verifyGroupOptions}
+                    error={verifyFieldErrors.hscGroup}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-cou-border pt-3">
+                  {verification && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setShowVerifyForm(false)}
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                  <Button
+                    type="submit"
+                    variant="primary-blue"
+                    loading={verifying}
+                  >
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    <span>{verifying ? 'Verifying...' : 'Verify Academic Record'}</span>
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+        </Card>
+      )}
 
       {/* 2. Personal Information */}
       <Card banner="2. Personal Information">
@@ -711,6 +1148,19 @@ export function ApplicantApplicationPage() {
               label="Application Fee"
               value={program ? `BDT ${program.applicationFee.toLocaleString()}` : '—'}
             />
+            {apiEnabled && (
+              <InfoRow
+                label="Academic Verification"
+                value={
+                  verification
+                    ? `Verified (${verification.student_id} · Combined GPA ${(
+                        verification.ssc.gpa + verification.hsc.gpa
+                      ).toFixed(2)})`
+                    : 'Not verified'
+                }
+                tabular={false}
+              />
+            )}
             <InfoRow label="Applicant Name" value={user?.fullName ?? '—'} tabular={false} />
             <InfoRow label="Date of Birth" value={form.dateOfBirth || 'Not entered'} />
             <InfoRow label="Guardian Phone" value={form.guardianPhone || 'Not entered'} />

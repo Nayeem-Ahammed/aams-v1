@@ -408,7 +408,8 @@ export interface AuditLog {
     | 'PROGRAM'
     | 'CYCLE'
     | 'NOTICE'
-    | 'BOARD_RECORD';
+    | 'BOARD_RECORD'
+    | 'ACADEMIC_IMPORT';
   entityId: string;
   action: string;
   reason: string;
@@ -416,3 +417,137 @@ export interface AuditLog {
   afterSnapshot: string;
   createdAt: string;
 }
+
+export const SUPPORTED_ACADEMIC_BOARDS = [
+  'Dhaka',
+  'Cumilla',
+  'Chattogram',
+  'Rajshahi',
+  'Jashore',
+  'Barishal',
+  'Sylhet',
+  'Dinajpur',
+  'Mymensingh',
+] as const;
+
+export type SupportedAcademicBoard = (typeof SUPPORTED_ACADEMIC_BOARDS)[number];
+
+export interface AcademicExamSnapshot {
+  board_name: string;
+  roll: string;
+  gpa: number;
+}
+
+export interface AcademicDatasetInput {
+  student_id: string;
+  ssc: AcademicExamSnapshot;
+  hsc: AcademicExamSnapshot;
+  hsc_group?: AcademicGroup;
+}
+
+export interface StoredAcademicDatasetRecord extends AcademicDatasetInput {
+  importedAt: string;
+  importId: string;
+}
+
+export interface AcademicImportErrorDetail {
+  recordNumber: number;
+  student_id?: string;
+  status: 'INVALID' | 'DUPLICATE';
+  reasons: string[];
+}
+
+export interface AcademicImportHistoryEntry {
+  importId: string;
+  importedAt: string;
+  adminId: string;
+  adminEmail?: string;
+  filename: string;
+  fileSizeBytes: number;
+  totalRecords: number;
+  validRecords: number;
+  importedCount: number;
+  duplicateCount: number;
+  invalidCount: number;
+  sampleErrors?: AcademicImportErrorDetail[];
+}
+
+export interface AcademicValidationRowPreview {
+  recordNumber: number;
+  student_id: string;
+  ssc: {
+    board_name: string;
+    roll: string;
+    gpa: number | string | null;
+  };
+  hsc: {
+    board_name: string;
+    roll: string;
+    gpa: number | string | null;
+  };
+  hsc_group?: AcademicGroup;
+  status: 'VALID' | 'INVALID' | 'DUPLICATE';
+  reasons: string[];
+}
+
+export interface AcademicValidationPreviewResponse {
+  previewToken: string;
+  filename: string;
+  fileSizeBytes: number;
+  recordLimit: number;
+  totalRecords: number;
+  validCount: number;
+  invalidCount: number;
+  duplicateCount: number;
+  canImport: boolean;
+  previewRows: AcademicValidationRowPreview[];
+  errors: AcademicImportErrorDetail[];
+}
+
+export interface AcademicConfirmImportResponse {
+  importEntry: AcademicImportHistoryEntry;
+  totalStoredRecords: number;
+}
+
+export interface AcademicStatsSummary {
+  totalRecords: number;
+  totalImports: number;
+  lastImportAt: string | null;
+  lastImportFilename: string | null;
+  averageSscGpa: number;
+  averageHscGpa: number;
+  boardBreakdown: Array<{
+    board_name: string;
+    sscCount: number;
+    hscCount: number;
+  }>;
+  recordLimit: number;
+  maxFileSizeBytes: number;
+}
+
+export interface ApplicantVerificationRecord {
+  id: string;
+  applicantId: string;
+  student_id: string;
+  ssc: AcademicExamSnapshot;
+  hsc: AcademicExamSnapshot;
+  hscGroup?: AcademicGroup;
+  verifiedAt: string;
+}
+
+export interface AcademicVerifyInput {
+  sscBoard: string;
+  sscRoll: string;
+  sscGpa: number;
+  hscBoard: string;
+  hscRoll: string;
+  hscGpa: number;
+  hscGroup?: AcademicGroup;
+}
+
+export interface AcademicVerifyResponse {
+  verified: boolean;
+  message: string;
+  verification: ApplicantVerificationRecord | null;
+}
+

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Download, Save, Trash2, Upload } from 'lucide-react';
 import {
   Alert,
@@ -509,12 +510,26 @@ export function AdminEligibilityFeesPage() {
 
       <Card banner="Student Board Records (JSON Upload)">
         <div className="space-y-5">
+          <Alert
+            variant="info"
+            title="Primary Bulk Academic JSON Dataset Management Moved to Admin Dashboard"
+            message="For bulk academic JSON validation preview, duplicate detection, local backend storage (academic_records.json), and import history, use Student Academic Data Management on the Admin Dashboard."
+          >
+            <div className="mt-2">
+              <Link
+                to="/admin/dashboard#student-academic-data-management"
+                className="inline-flex min-h-[36px] items-center rounded-[4px] border border-cou-blue bg-white px-3 py-1.5 text-xs font-semibold text-cou-blue hover:bg-cou-blue-light"
+              >
+                Open Student Academic Data Management
+              </Link>
+            </div>
+          </Alert>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-cou-text-muted">
-              Upload a JSON file containing verified student SSC and HSC roll numbers, boards,
-              passing years, groups, and GPAs. Prospective students can check their eligibility
-              on the public <span className="font-semibold text-cou-text-main">/eligibility</span>{' '}
-              page without logging in.
+              Legacy board record utility below. Official verification reads directly from{' '}
+              <span className="font-semibold text-cou-text-main">academic_records.json</span>{' '}
+              managed on the Admin Dashboard.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Button
