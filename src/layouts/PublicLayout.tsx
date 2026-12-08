@@ -1,16 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
-import { PortalLogo } from '../components/PortalLogo';
 import type { User } from '../data/types';
 import { sessionService } from '../services/sessionService';
 
-// Load a local logo image from src/assets/*logo* if provided; otherwise fall back cleanly.
-const logoAssets = import.meta.glob<string>('/src/assets/*logo*.{png,jpg,jpeg,webp,svg}', {
-  eager: true,
-  import: 'default',
-});
-const brandLogoSrc = Object.values(logoAssets)[0] ?? null;
+const COU_LOGO_SRC = '/assets/aistudio/cou-logo_1054cf99.png';
 
 interface HeaderNavItem {
   label: string;
@@ -78,15 +72,11 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
             className="flex min-w-0 shrink-0 items-center gap-2.5 sm:gap-3"
             onClick={() => setMobileMenuOpen(false)}
           >
-            {brandLogoSrc ? (
-              <img
-                src={brandLogoSrc}
-                alt="Comilla University Logo"
-                className="h-9 w-9 shrink-0 object-contain sm:h-10 sm:w-10"
-              />
-            ) : (
-              <PortalLogo className="h-9 w-9 shrink-0 sm:h-10 sm:w-10" />
-            )}
+            <img
+              src={COU_LOGO_SRC}
+              alt="Comilla University Logo"
+              className="h-9 w-9 shrink-0 object-contain sm:h-10 sm:w-10"
+            />
 
             <span className="flex min-w-0 flex-col leading-tight">
               <span className="truncate text-sm font-bold tracking-tight text-cou-text-main sm:text-base lg:text-lg">

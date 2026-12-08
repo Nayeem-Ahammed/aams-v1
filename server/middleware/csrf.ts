@@ -21,15 +21,62 @@ function getRequestOrigin(req: Request): string | null {
   return null;
 }
 
+function getCandidateHosts(req: Request): string[] {
+  const hosts = new Set<string>();
+  const directHost = req.get('host');
+  if (directHost?.trim()) {
+    hosts.add(directHost.trim().toLowerCase());
+  }
+
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const values = Array.isArray(forwardedHost) ? forwardedHost : [forwardedHost];
+  for (const val of values) {
+    if (typeof val !== 'string') continue;
+    for (const part of val.split(',')) {
+      const trimmed = part.trim().toLowerCase();
+      if (trimmed) {
+        hosts.add(trimmed);
+      }
+    }
+  }
+
+  return Array.from(hosts);
+}
+
 function isOriginAllowed(origin: string, req: Request, appEnv: AppEnv): boolean {
-  if (appEnv.ALLOWED_ORIGINS.includes(origin)) {
+  const normalizedOrigin = origin.trim().toLowerCase();
+  if (appEnv.ALLOWED_ORIGINS.some((allowed) => allowed.trim().toLowerCase() === normalizedOrigin)) {
     return true;
   }
-  const host = req.get('host');
-  if (!host) {
+
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
     return false;
   }
-  return origin === `http://${host}` || origin === `https://${host}`;
+  if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+    return false;
+  }
+
+  const originHost = parsedOrigin.host.toLowerCase();
+  const candidateHosts = getCandidateHosts(req);
+  if (candidateHosts.length === 0) {
+    return false;
+  }
+
+  return candidateHosts.some((host) => {
+    if (originHost === host) {
+      return true;
+    }
+    if (parsedOrigin.protocol === 'https:' && host === `${originHost}:443`) {
+      return true;
+    }
+    if (parsedOrigin.protocol === 'http:' && host === `${originHost}:80`) {
+      return true;
+    }
+    return false;
+  });
 }
 
 function tokensMatch(a: string, b: string): boolean {
@@ -39,6 +86,26 @@ function tokensMatch(a: string, b: string): boolean {
     return false;
   }
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function createSignedCsrfToken(secret: string): string {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const sig = crypto.createHmac('sha256', secret).update(nonce).digest('hex');
+  return `${nonce}.${sig}`;
+}
+
+export function verifySignedCsrfToken(token: string, secret: string): boolean {
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx === token.length - 1) {
+    return false;
+  }
+  const nonce = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!/^[a-f0-9]{32,}$/i.test(nonce) || !/^[a-f0-9]{64}$/i.test(sig)) {
+    return false;
+  }
+  const expectedSig = crypto.createHmac('sha256', secret).update(nonce).digest('hex');
+  return tokensMatch(sig.toLowerCase(), expectedSig.toLowerCase());
 }
 
 export function createCsrfProtection(appEnv: AppEnv) {
@@ -69,11 +136,26 @@ export function createCsrfProtection(appEnv: AppEnv) {
       typeof req.cookies?.aams_csrf === 'string' ? req.cookies.aams_csrf : '';
     const headerToken = req.get('x-csrf-token') ?? '';
 
-    if (!tokensMatch(cookieToken, headerToken)) {
-      next(forbidden('Missing or invalid CSRF token.'));
+    if (cookieToken) {
+      if (!tokensMatch(cookieToken, headerToken)) {
+        next(forbidden('Missing or invalid CSRF token.'));
+        return;
+      }
+      next();
       return;
     }
 
-    next();
+    // Fallback for embedded iframe contexts where browser drops third-party cookies:
+    // require a server-signed CSRF token alongside an allowed Origin or same-origin Sec-Fetch-Site.
+    const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string'
+      ? req.headers['sec-fetch-site'].toLowerCase()
+      : '';
+    const hasVerifiedOriginContext = Boolean(requestOrigin) || secFetchSite === 'same-origin';
+    if (hasVerifiedOriginContext && verifySignedCsrfToken(headerToken, appEnv.JWT_SECRET)) {
+      next();
+      return;
+    }
+
+    next(forbidden('Missing or invalid CSRF token.'));
   };
 }

@@ -6,6 +6,7 @@ import { GuestOnly, RoleGuard } from './components/RoleGuard';
 import { ToastProvider } from './components/Toast';
 
 import { LandingPage } from './pages/public/LandingPage';
+import { PublicEligibilityPage } from './pages/public/PublicEligibilityPage';
 import { ApplicationGuidelinePage } from './pages/public/ApplicationGuidelinePage';
 import { HelplinePage } from './pages/public/HelplinePage';
 import { FaqPage } from './pages/public/FaqPage';
@@ -78,6 +79,7 @@ export default function App() {
           {/* Public Routes */}
           <Route element={<PublicShell />}>
             <Route path="/" element={<LandingPage />} />
+            <Route path="/eligibility" element={<PublicEligibilityPage />} />
             <Route path="/guideline" element={<ApplicationGuidelinePage />} />
             <Route path="/helpline" element={<HelplinePage />} />
             <Route path="/faq" element={<FaqPage />} />

@@ -15,6 +15,7 @@ export const AAMS_STORAGE_KEYS = {
   USERS: 'aams_users',
   APPLICANTS: 'aams_applicants',
   ACADEMIC_RECORDS: 'aams_academic_records',
+  BOARD_RECORDS: 'aams_board_records',
   CYCLES: 'aams_admission_cycles',
   PROGRAMS: 'aams_programs',
   APPLICATIONS: 'aams_applications',
@@ -95,6 +96,7 @@ export function initializeSeedData(): void {
     setCollection(AAMS_STORAGE_KEYS.USERS, SEED_USERS);
     setCollection(AAMS_STORAGE_KEYS.APPLICANTS, SEED_APPLICANTS);
     setCollection(AAMS_STORAGE_KEYS.ACADEMIC_RECORDS, []);
+    setCollection(AAMS_STORAGE_KEYS.BOARD_RECORDS, []);
     setCollection(AAMS_STORAGE_KEYS.CYCLES, SEED_CYCLES);
     setCollection(AAMS_STORAGE_KEYS.PROGRAMS, SEED_PROGRAMS);
     setCollection(AAMS_STORAGE_KEYS.APPLICATIONS, []);
@@ -121,9 +123,18 @@ export function initializeSeedData(): void {
   let usersChanged = false;
   const upgradedUsers = existingUsers.map((u) => {
     const seedMatch = seedById.get(u.id);
-    if (seedMatch && !u.passwordHash.startsWith('sha256:')) {
+    if (
+      seedMatch &&
+      (!u.passwordHash.startsWith('sha256:') ||
+        (u.id === 'usr_admin_1' &&
+          (u.email !== seedMatch.email || u.passwordHash !== seedMatch.passwordHash)))
+    ) {
       usersChanged = true;
-      return { ...u, passwordHash: seedMatch.passwordHash };
+      return {
+        ...u,
+        email: seedMatch.email,
+        passwordHash: seedMatch.passwordHash,
+      };
     }
     return u;
   });

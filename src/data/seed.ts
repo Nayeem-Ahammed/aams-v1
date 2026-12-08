@@ -18,8 +18,8 @@ export const DEV_DEMO_CREDENTIALS = [
   },
   {
     roleLabel: 'Admin',
-    email: 'admin@portal.edu',
-    password: 'admin123',
+    email: 'admin@aams.test',
+    password: 'admin',
   },
 ] as const;
 
@@ -27,9 +27,9 @@ export const DEV_DEMO_CREDENTIALS = [
 export const SEED_USERS: User[] = [
   {
     id: 'usr_admin_1',
-    email: 'admin@portal.edu',
+    email: 'admin@aams.test',
     passwordHash:
-      'sha256:aams_salt_admin_2026:a1655dfaeabc76899d4599e8ba0f6e7650b8fd332dfb31efb670c2261e9f81c9',
+      'sha256:aams_salt_admin_2026:93280745b2609324de1452f29bfb550844beac7930dbcabce584733f98f4acbf',
     role: 'ADMIN',
     fullName: 'Admission Portal Administrator',
     phone: '+880-1700-000001',

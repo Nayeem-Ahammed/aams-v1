@@ -13,7 +13,10 @@ import { createDocumentRouter } from './routes/documentRoutes.ts';
 import { createHealthRouter } from './routes/healthRoutes.ts';
 import { createNotificationRouter } from './routes/notificationRoutes.ts';
 import { createPaymentRouter } from './routes/paymentRoutes.ts';
-import { createPublicRouter } from './routes/publicRoutes.ts';
+import {
+  createPublicEligibilityRouter,
+  createPublicRouter,
+} from './routes/publicRoutes.ts';
 
 export interface CreateAppOptions {
   env?: AppEnv;
@@ -46,11 +49,12 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use('/api/health', createHealthRouter(appEnv.DATA_DIR));
 
   // Public unauthenticated reference data reads (cycles, programs, notices)
-  app.use('/api', createPublicRouter(repos));
+  app.use('/api', createPublicRouter(repos, appEnv));
 
   // Enforce CSRF double-submit + Origin validation on all state-changing API requests
   app.use('/api', createCsrfProtection(appEnv));
 
+  app.use('/api', createPublicEligibilityRouter(repos, appEnv));
   app.use('/api/auth', createAuthRouter(repos, appEnv));
   app.use('/api/applicant', createApplicantRouter(repos, appEnv));
   app.use('/api', createDocumentRouter(repos, appEnv));

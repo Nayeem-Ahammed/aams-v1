@@ -87,7 +87,7 @@ export function AdminLoginPage() {
                 }
               }}
               error={fieldErrors.email}
-              placeholder="admin@portal.edu"
+              placeholder="admin@aams.test"
             />
 
             <PasswordInput

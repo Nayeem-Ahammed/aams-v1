@@ -1,9 +1,12 @@
-import type { AcademicGroup } from '../data/types';
+import { SUPPORTED_ACADEMIC_BOARDS, type AcademicGroup } from '../data/types';
+
+export const ACADEMIC_VERIFICATION_BOARDS = SUPPORTED_ACADEMIC_BOARDS;
 
 export const EDUCATION_BOARDS = [
   'Dhaka',
   'Rajshahi',
   'Chattogram',
+  'Cumilla',
   'Comilla',
   'Jashore',
   'Barishal',
@@ -177,7 +180,11 @@ export function validateBoard(value: string, label = 'Board'): string | null {
   if (!trimmed) {
     return `${label} is required.`;
   }
-  if (!(EDUCATION_BOARDS as readonly string[]).includes(trimmed)) {
+  const allowed = new Set<string>([
+    ...EDUCATION_BOARDS.map((b) => b.toLowerCase()),
+    ...SUPPORTED_ACADEMIC_BOARDS.map((b) => b.toLowerCase()),
+  ]);
+  if (!allowed.has(trimmed.toLowerCase())) {
     return `Select a valid ${label.toLowerCase()}.`;
   }
   return null;
