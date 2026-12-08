@@ -378,24 +378,30 @@ export function ApplicantApplicationPage() {
 
       const resolvedGroup: AcademicGroup =
         verified.hscGroup ?? selectedGroup ?? academicRecord?.hscGroup ?? 'SCIENCE';
-      const synced = await academicRecordService.saveMyAcademicRecord(
-        applicant.id,
-        {
-          sscBoard: verified.ssc.board_name,
-          sscRoll: verified.ssc.roll,
-          sscYear: academicRecord?.sscYear ?? 2024,
-          sscGroup: resolvedGroup,
-          sscGpa: verified.ssc.gpa,
-          hscBoard: verified.hsc.board_name,
-          hscRoll: verified.hsc.roll,
-          hscYear: academicRecord?.hscYear ?? 2026,
-          hscGroup: resolvedGroup,
-          hscGpa: verified.hsc.gpa,
-        },
-        cycle?.id
-      );
+      try {
+        const synced = await academicRecordService.saveMyAcademicRecord(
+          applicant.id,
+          {
+            sscBoard: verified.ssc.board_name,
+            sscRoll: verified.ssc.roll,
+            sscYear: academicRecord?.sscYear ?? 2024,
+            sscGroup: resolvedGroup,
+            sscGpa: verified.ssc.gpa,
+            hscBoard: verified.hsc.board_name,
+            hscRoll: verified.hsc.roll,
+            hscYear: academicRecord?.hscYear ?? 2026,
+            hscGroup: resolvedGroup,
+            hscGpa: verified.hsc.gpa,
+          },
+          cycle?.id
+        );
+        if (mountedRef.current) {
+          setAcademicRecord(synced);
+        }
+      } catch {
+        // Local mirror is optional in API mode
+      }
       if (!mountedRef.current) return;
-      setAcademicRecord(synced);
 
       toast.success('Academic records verified and eligibility updated from backend.');
     } catch (err) {
@@ -603,6 +609,9 @@ export function ApplicantApplicationPage() {
     } catch (err) {
       if (!mountedRef.current) return;
       setConfirmOpen(false);
+      if (err instanceof ApiError && err.fieldErrors) {
+        setFieldErrors(err.fieldErrors);
+      }
       setActionError(
         err instanceof Error ? err.message : 'Unable to submit application.'
       );

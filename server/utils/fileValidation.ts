@@ -276,10 +276,23 @@ export function validateDocumentBuffer(
     }
   }
 
-  if (docType === 'PHOTO') {
+  if (
+    rule.exactWidth !== undefined ||
+    rule.exactHeight !== undefined ||
+    rule.minWidth !== undefined ||
+    rule.minHeight !== undefined
+  ) {
     if (width === undefined || height === undefined) {
-      const message =
-        'Unable to verify photograph dimensions. Please upload a valid JPEG or PNG image.';
+      const message = `Unable to verify ${rule.label.toLowerCase()} dimensions. Please upload a valid JPEG or PNG image.`;
+      throw badRequest(message, 'VALIDATION_ERROR', { file: message });
+    }
+
+    if (
+      rule.exactWidth !== undefined &&
+      rule.exactHeight !== undefined &&
+      (width !== rule.exactWidth || height !== rule.exactHeight)
+    ) {
+      const message = `${rule.label} dimensions (${width}×${height} px) must be exactly ${rule.exactWidth}×${rule.exactHeight} px.`;
       throw badRequest(message, 'VALIDATION_ERROR', { file: message });
     }
 
@@ -288,7 +301,7 @@ export function validateDocumentBuffer(
       rule.minHeight !== undefined &&
       (width < rule.minWidth || height < rule.minHeight)
     ) {
-      const message = `Photo dimensions (${width}×${height} px) are smaller than the minimum ${rule.minWidth}×${rule.minHeight} px.`;
+      const message = `${rule.label} dimensions (${width}×${height} px) are smaller than the minimum ${rule.minWidth}×${rule.minHeight} px.`;
       throw badRequest(message, 'VALIDATION_ERROR', { file: message });
     }
 
@@ -298,7 +311,7 @@ export function validateDocumentBuffer(
       rule.maxAspectRatio !== undefined &&
       (aspectRatio < rule.minAspectRatio || aspectRatio > rule.maxAspectRatio)
     ) {
-      const message = `Photo aspect ratio (${aspectRatio.toFixed(2)}) must be between ${rule.minAspectRatio} and ${rule.maxAspectRatio} (passport style).`;
+      const message = `${rule.label} aspect ratio (${aspectRatio.toFixed(2)}) must be between ${rule.minAspectRatio} and ${rule.maxAspectRatio}.`;
       throw badRequest(message, 'VALIDATION_ERROR', { file: message });
     }
   }

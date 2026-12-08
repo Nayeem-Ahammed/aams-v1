@@ -67,7 +67,7 @@ function getLockTarget(application: Application | null): {
         to: '/applicant/documents',
         label: 'Go to Documents',
         description:
-          'Your photograph and academic transcripts must be verified before fee payment and Admit Card generation.',
+          'Your photo and signature must be verified before fee payment and Admit Card generation.',
       };
     case 'DOCUMENTS_VERIFIED':
     case 'PAYMENT_PENDING':

@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Download, FileText, Trash2, UploadCloud } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  ExternalLink,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import { isApiMode } from '../../config/dataSource';
 import {
   DOCUMENT_RULES,
   formatDocumentSize,
   isDocumentLocked,
+  isDocumentPostVerificationStage,
+  isDocumentRemovalAllowed,
   isDocumentUploadAllowed,
 } from '../../data/documentRules';
-import type { AdmissionCycle, Application, DocumentType, Program } from '../../data/types';
+import type { Application, DocumentType } from '../../data/types';
 import { ApiError } from '../../lib/apiClient';
 import {
   Alert,
@@ -18,74 +27,31 @@ import {
   EmptyState,
   ErrorState,
   FileInput,
-  InfoRow,
   LoadingState,
-  RadioGroup,
   StatusBadge,
   useToast,
 } from '../../components';
+import { admitCardService } from '../../services/admitCardService';
 import { applicantProfileService } from '../../services/applicantProfileService';
 import { applicationService, getNextAction } from '../../services/applicationService';
 import { authService } from '../../services/authService';
 import { cycleService } from '../../services/cycleService';
 import {
   documentService,
-  getDocumentFileUrl,
   type DocumentChecklistItem,
   type VerificationRunResult,
 } from '../../services/documentService';
-import type { PhotoPresenceSimulationMode } from '../../services/photoVerification';
-import { programService } from '../../services/programService';
-
-function getStatusExplanation(
-  application: Application,
-  missingTypes: DocumentType[]
-): { title: string; body: string } {
-  switch (application.status) {
-    case 'DOCUMENTS_VERIFIED':
-      return {
-        title: 'All documents verified',
-        body: 'Your photograph and academic transcripts have been verified and locked. You may now proceed to application fee payment.',
-      };
-    case 'DOC_EXCEPTION':
-      return {
-        title: 'Flagged for admin review',
-        body: 'Automated verification detected an issue. You may replace the failed document below to re-submit, or wait for Admission Admin review.',
-      };
-    case 'DOCUMENTS_REJECTED':
-      return {
-        title: 'Re-upload required',
-        body: 'One or more documents were rejected by the Admission Office. Replace the flagged document(s) below and run verification again.',
-      };
-    case 'SUBMITTED':
-      if (missingTypes.length > 0) {
-        return {
-          title: 'Upload remaining documents',
-          body: 'Upload all 3 required files in the Document Checklist, then click "Submit for Verification".',
-        };
-      }
-      return {
-        title: 'Ready for automated verification',
-        body: 'All 3 required documents are uploaded. Click "Submit for Verification" to validate your files.',
-      };
-    default:
-      return {
-        title: 'Documents locked',
-        body: 'Your documents are verified and locked for this admission cycle.',
-      };
-  }
-}
 
 export function ApplicantDocumentsPage() {
   const toast = useToast();
   const mountedRef = useRef(true);
+  const replaceInputRefs = useRef<Partial<Record<DocumentType, HTMLInputElement | null>>>({});
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [cycle, setCycle] = useState<AdmissionCycle | null>(null);
   const [application, setApplication] = useState<Application | null>(null);
-  const [program, setProgram] = useState<Program | null>(null);
+  const [hasAdmitCard, setHasAdmitCard] = useState(false);
   const [checklist, setChecklist] = useState<DocumentChecklistItem[]>([]);
 
   const [uploadingByType, setUploadingByType] = useState<Partial<Record<DocumentType, boolean>>>({});
@@ -99,10 +65,6 @@ export function ApplicantDocumentsPage() {
   const [verifying, setVerifying] = useState(false);
   const [lastVerification, setLastVerification] = useState<VerificationRunResult | null>(null);
   const [verificationError, setVerificationError] = useState<string | null>(null);
-
-  // DEV-ONLY: Simulated photo human-presence toggle (removed in B10 cleanup).
-  const [photoSimulation, setPhotoSimulation] =
-    useState<PhotoPresenceSimulationMode>('HUMAN');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -128,7 +90,7 @@ export function ApplicantDocumentsPage() {
       if (!mountedRef.current) return;
 
       if (!user) {
-        setLoadError('User session not found. Please sign in again.');
+        setLoadError('User session not found.');
         setLoading(false);
         return;
       }
@@ -141,32 +103,29 @@ export function ApplicantDocumentsPage() {
         return;
       }
 
-      setCycle(activeCycle);
-      // Note: applicationService remains on localStorage until B4 is wired.
-      const app = activeCycle
-        ? await applicationService.getMyApplication(applicant.id, activeCycle.id)
-        : null;
+      const [app, admitCardView] = await Promise.all([
+        activeCycle
+          ? applicationService.getMyApplication(applicant.id, activeCycle.id)
+          : Promise.resolve(null),
+        admitCardService.getMyAdmitCard(applicant.id).catch(() => null),
+      ]);
       if (!mountedRef.current) return;
 
       setApplication(app);
+      setHasAdmitCard(Boolean(admitCardView));
 
       if (app) {
-        const [prog, items] = await Promise.all([
-          programService.getProgramById(app.programId),
-          documentService.getDocumentChecklist(app.id),
-        ]);
+        const items = await documentService.getDocumentChecklist(app.id);
         if (!mountedRef.current) return;
-        setProgram(prog);
         setChecklist(items);
       } else {
-        setProgram(null);
         setChecklist([]);
       }
 
       setLoading(false);
     } catch {
       if (mountedRef.current) {
-        setLoadError('Unable to load document upload page.');
+        setLoadError('Unable to load documents.');
         setLoading(false);
       }
     }
@@ -193,7 +152,6 @@ export function ApplicantDocumentsPage() {
 
     try {
       const result = await documentService.uploadDocument(application.id, docType, file, {
-        ...(docType === 'PHOTO' ? { simulate: photoSimulation } : {}),
         ...(isApiMode()
           ? {
               onProgress: (percent) => {
@@ -208,7 +166,18 @@ export function ApplicantDocumentsPage() {
       setApplication(result.application);
       setSelectedFiles((prev) => ({ ...prev, [docType]: null }));
       await refreshChecklist(application.id);
-      toast.success(`${DOCUMENT_RULES[docType].label} uploaded`);
+
+      if (docType === 'PHOTO') {
+        if (result.document.humanPresencePassed === false) {
+          toast.error(
+            result.document.verificationNote || 'Not a human photo. Please upload your own photo.'
+          );
+        } else {
+          toast.success('Photo saved · OK');
+        }
+      } else {
+        toast.success(`${DOCUMENT_RULES[docType].label} saved`);
+      }
     } catch (err) {
       if (!mountedRef.current) return;
       setSelectedFiles((prev) => ({ ...prev, [docType]: null }));
@@ -224,8 +193,13 @@ export function ApplicantDocumentsPage() {
       }));
       if (
         err instanceof ApiError &&
-        (err.code === 'CONFLICT' || err.code === 'RATE_LIMITED' || err.code === 'PAYLOAD_TOO_LARGE')
+        (err.code === 'CONFLICT' ||
+          err.code === 'RATE_LIMITED' ||
+          err.code === 'PAYLOAD_TOO_LARGE' ||
+          err.code === 'VALIDATION_ERROR')
       ) {
+        toast.error(msg);
+      } else {
         toast.error(msg);
       }
     } finally {
@@ -264,7 +238,7 @@ export function ApplicantDocumentsPage() {
     }
   };
 
-  const handleRunVerification = async () => {
+  const handleSubmitDocuments = async () => {
     if (!application) return;
     setVerifying(true);
     setVerificationError(null);
@@ -278,16 +252,16 @@ export function ApplicantDocumentsPage() {
       await refreshChecklist(application.id);
 
       if (result.verified) {
-        toast.success('All documents verified');
+        toast.success('Documents submitted · OK');
       } else if (result.missingTypes.length > 0) {
-        toast.info('Some required documents are missing');
+        toast.info('Upload both Photo and Signature');
       } else if (result.exceptionReasons.length > 0) {
-        toast.warning('Document exception flagged for admin review');
+        toast.error(result.exceptionReasons[0]);
       }
     } catch (err) {
       if (mountedRef.current) {
         const msg =
-          err instanceof Error ? err.message : 'Unable to run document verification.';
+          err instanceof Error ? err.message : 'Unable to submit documents.';
         setVerificationError(msg);
         toast.error(msg);
       }
@@ -299,7 +273,7 @@ export function ApplicantDocumentsPage() {
   };
 
   if (loading) {
-    return <LoadingState rows={5} label="Loading document checklist..." />;
+    return <LoadingState rows={4} label="Loading documents..." />;
   }
 
   if (loadError) {
@@ -312,17 +286,13 @@ export function ApplicantDocumentsPage() {
         <Breadcrumb
           items={[
             { label: 'Applicant', to: '/applicant/dashboard' },
-            { label: 'Documents & Photo' },
+            { label: 'Documents' },
           ]}
         />
-        <Card banner="Documents & Photo Upload">
+        <Card banner="Documents">
           <EmptyState
             title="Submit your application first"
-            description={
-              application?.status === 'DRAFT'
-                ? `Application ${application.applicationNo} is still a Draft. Complete and submit your application form before uploading your photograph and transcripts.`
-                : 'Evaluate your eligibility, start an application, and submit your form before uploading documents.'
-            }
+            description="Complete and submit your application form before uploading Photo and Signature."
             action={
               <Link
                 to="/applicant/application"
@@ -338,13 +308,15 @@ export function ApplicantDocumentsPage() {
     );
   }
 
-  const editable = isDocumentUploadAllowed(application.status);
-  const locked = isDocumentLocked(application.status);
+  const admitCardLocked = isDocumentLocked(application.status) || hasAdmitCard;
+  const editable = isDocumentUploadAllowed(application.status) && !admitCardLocked;
+  const preVerification = isDocumentRemovalAllowed(application.status) && !admitCardLocked;
+  const postVerifiedEditable =
+    isDocumentPostVerificationStage(application.status) && !admitCardLocked;
+
   const missingItems = checklist.filter((c) => c.status === 'MISSING');
-  const missingTypes = missingItems.map((c) => c.docType);
-  const allUploaded = missingItems.length === 0 && checklist.length === 3;
+  const allUploaded = missingItems.length === 0 && checklist.length === 2;
   const anyUploading = Object.values(uploadingByType).some(Boolean);
-  const statusExplanation = getStatusExplanation(application, missingTypes);
   const nextAction = getNextAction(application, true);
 
   return (
@@ -353,29 +325,40 @@ export function ApplicantDocumentsPage() {
         <Breadcrumb
           items={[
             { label: 'Applicant', to: '/applicant/dashboard' },
-            { label: 'Documents & Photo' },
+            { label: 'Documents' },
           ]}
         />
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-cou-text-main">
-              Documents & Photo Upload
-            </h1>
-            <p className="mt-1 text-sm text-cou-text-muted tabular-nums">
-              Application {application.applicationNo}
-              {program ? ` · Unit ${program.unitCode} (${program.name})` : ''}
-              {cycle ? ` · Cycle ${cycle.name}` : ''}
-            </p>
-          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-cou-text-main">
+            Documents
+          </h1>
           <StatusBadge status={application.status} />
         </div>
       </header>
 
-      {locked && (
+      {admitCardLocked && (
+        <Alert
+          variant="info"
+          title="Documents Locked"
+          message="Admit card has been published. Photo and signature can no longer be replaced."
+        >
+          <div className="mt-2">
+            <Link
+              to={nextAction.to}
+              className="inline-flex min-h-[44px] md:min-h-[36px] items-center gap-1.5 rounded-[4px] bg-cou-blue px-3 py-1.5 text-xs font-semibold text-white hover:bg-cou-blue-dark whitespace-nowrap"
+            >
+              <span>{nextAction.label}</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+        </Alert>
+      )}
+
+      {postVerifiedEditable && (
         <Alert
           variant="success"
-          title="Documents Verified & Locked"
-          message="Your photograph and transcripts have passed verification and are now locked (read-only)."
+          title="Documents Verified"
+          message="OK"
         >
           <div className="mt-2">
             <Link
@@ -392,7 +375,7 @@ export function ApplicantDocumentsPage() {
       {application.status === 'DOCUMENTS_REJECTED' && application.rejectionReason && (
         <Alert
           variant="error"
-          title="Documents Rejected by Admission Office"
+          title="Documents Rejected"
           message={application.rejectionReason}
         />
       )}
@@ -400,27 +383,26 @@ export function ApplicantDocumentsPage() {
       {application.status === 'DOC_EXCEPTION' && (
         <Alert
           variant="warning"
-          title="Document Exception Flagged"
+          title="Photo Verification Alert"
           message={
             application.exceptionReasons && application.exceptionReasons.length > 0
               ? application.exceptionReasons.join(' ')
-              : 'Your uploaded files require Admission Admin review. You may replace the flagged file below to re-run verification.'
+              : 'Uploaded photo requires review.'
           }
         />
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-        {/* Document Checklist */}
         <div className="lg:col-span-8">
-          <Card banner="Document Checklist">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-1">
+          <Card banner="Documents">
+            <div className="space-y-5">
               {checklist.map((item) => {
                 const rule = DOCUMENT_RULES[item.docType];
                 const isUploading = Boolean(uploadingByType[item.docType]);
+                const uploadProgress = uploadProgressByType[item.docType];
                 const isRemoving = removingId === item.document?.id;
                 const acceptAttr = rule.allowedMimeTypes.join(',');
                 const isPhoto = item.docType === 'PHOTO';
-                const isPdf = item.mimeType === 'application/pdf';
 
                 return (
                   <section
@@ -430,13 +412,13 @@ export function ApplicantDocumentsPage() {
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h3
+                        <h2
                           id={`doc-heading-${item.docType}`}
                           className="text-sm font-bold text-cou-text-main"
                         >
                           {item.label}
-                        </h3>
-                        <p className="mt-0.5 text-xs text-cou-text-muted">
+                        </h2>
+                        <p className="mt-0.5 text-xs text-cou-text-muted tabular-nums">
                           {item.requirementSummary}
                         </p>
                       </div>
@@ -444,37 +426,30 @@ export function ApplicantDocumentsPage() {
                     </div>
 
                     {item.rejectionReason && (
-                      <Alert
-                        variant="error"
-                        title="Rejection Reason"
-                        message={item.rejectionReason}
-                      />
+                      <Alert variant="error" message={item.rejectionReason} />
                     )}
 
-                    {!item.rejectionReason &&
-                      item.status === 'FAILED' &&
-                      item.verificationNote && (
-                        <Alert variant="warning" message={item.verificationNote} />
-                      )}
+                    {isPhoto && item.document && item.humanPresencePassed === false && (
+                      <Alert
+                        variant="warning"
+                        title="Not a human photo"
+                        message={item.verificationNote || 'Please upload your own 300×300 px photo.'}
+                      />
+                    )}
 
                     {item.document && (
                       <div className="flex flex-col gap-3 rounded-[4px] border border-cou-border bg-cou-bg-page/60 p-3 sm:flex-row sm:items-center sm:justify-between">
                         <div className="flex min-w-0 items-center gap-3">
-                          {item.previewDataUrl ? (
+                          {item.previewDataUrl && (
                             <img
                               src={item.previewDataUrl}
                               alt={`${item.label} preview`}
-                              className="h-16 w-16 shrink-0 rounded-[4px] border border-cou-border bg-white object-cover"
+                              className={
+                                isPhoto
+                                  ? 'h-16 w-16 shrink-0 rounded-[4px] border border-cou-border bg-white object-cover'
+                                  : 'h-16 w-12 shrink-0 rounded-[4px] border border-cou-border bg-white object-contain p-1'
+                              }
                             />
-                          ) : isPdf ? (
-                            <div className="flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-cou-border bg-white">
-                              <FileText className="h-5 w-5 text-cou-red" aria-hidden="true" />
-                              <span className="cou-pdf-badge">PDF</span>
-                            </div>
-                          ) : (
-                            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[4px] border border-cou-border bg-white">
-                              <FileText className="h-5 w-5 text-cou-blue" aria-hidden="true" />
-                            </div>
                           )}
 
                           <div className="min-w-0 space-y-0.5">
@@ -489,33 +464,70 @@ export function ApplicantDocumentsPage() {
                             </p>
                             {isPhoto && item.humanPresencePassed !== undefined && (
                               <p
-                                className={`text-xs font-medium ${
+                                className={`inline-flex items-center gap-1 text-xs font-semibold ${
                                   item.humanPresencePassed
                                     ? 'text-cou-green-dark'
                                     : 'text-cou-red'
                                 }`}
                               >
-                                {item.humanPresencePassed
-                                  ? 'Human presence check: Passed (simulated)'
-                                  : 'Human presence check: Failed (simulated)'}
+                                {item.humanPresencePassed ? (
+                                  <>
+                                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Human photo: OK</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Not a human photo</span>
+                                  </>
+                                )}
                               </p>
                             )}
                           </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-                          {isApiMode() && (
-                            <a
-                              href={getDocumentFileUrl(item.document.id, true)}
-                              download={item.fileName || 'document'}
-                              className="inline-flex min-h-[44px] md:min-h-[36px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-[4px] border border-cou-border bg-white px-3 py-1.5 text-xs font-semibold text-cou-blue hover:bg-cou-blue-light/40 whitespace-nowrap"
-                            >
-                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Download</span>
-                            </a>
+                          {editable && (
+                            <>
+                              <input
+                                ref={(el) => {
+                                  replaceInputRefs.current[item.docType] = el;
+                                }}
+                                type="file"
+                                accept={acceptAttr}
+                                disabled={isUploading || isRemoving}
+                                aria-label={`Replace ${item.label}`}
+                                onChange={(e) => {
+                                  const picked = e.target.files?.[0] ?? null;
+                                  e.target.value = '';
+                                  if (picked) {
+                                    void handleFileSelected(item.docType, picked);
+                                  }
+                                }}
+                                className="sr-only"
+                              />
+                              <button
+                                type="button"
+                                disabled={isUploading || isRemoving}
+                                onClick={() => replaceInputRefs.current[item.docType]?.click()}
+                                className="inline-flex min-h-[44px] md:min-h-[36px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-[4px] border border-cou-border bg-white px-3 py-1.5 text-xs font-semibold text-cou-blue hover:bg-cou-blue-light/40 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+                              >
+                                <RefreshCw
+                                  className={`h-3.5 w-3.5 ${isUploading ? 'animate-spin' : ''}`}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {isUploading
+                                    ? typeof uploadProgress === 'number'
+                                      ? `Replacing (${uploadProgress}%)...`
+                                      : 'Replacing...'
+                                    : 'Replace'}
+                                </span>
+                              </button>
+                            </>
                           )}
 
-                          {editable && (
+                          {preVerification && (
                             <Button
                               type="button"
                               variant="secondary"
@@ -532,15 +544,21 @@ export function ApplicantDocumentsPage() {
                       </div>
                     )}
 
-                    {editable && (
+                    {item.document && editable && uploadErrors[item.docType] && (
+                      <p className="text-xs font-medium text-cou-red">
+                        {uploadErrors[item.docType]}
+                      </p>
+                    )}
+
+                    {!item.document && editable && (
                       <FileInput
-                        label={item.document ? `Replace ${item.label}` : `Upload ${item.label}`}
+                        label={`Upload ${item.label}`}
                         accept={acceptAttr}
                         file={selectedFiles[item.docType] ?? null}
                         uploading={isUploading}
-                        uploadProgress={uploadProgressByType[item.docType]}
+                        uploadProgress={uploadProgress}
                         disabled={isRemoving}
-                        buttonLabel={item.document ? 'Replace File' : 'Upload File'}
+                        buttonLabel="Upload File"
                         onFileChange={(file) => void handleFileSelected(item.docType, file)}
                         error={uploadErrors[item.docType]}
                       />
@@ -548,126 +566,56 @@ export function ApplicantDocumentsPage() {
                   </section>
                 );
               })}
-            </div>
-          </Card>
-        </div>
-
-        {/* Right Column: Verification Status + DEV-ONLY Photo Simulator */}
-        <div className="space-y-5 lg:col-span-4">
-          <Card banner="Verification Status">
-            <div className="space-y-4">
-              <dl>
-                <InfoRow
-                  label="Current Status"
-                  value={<StatusBadge status={application.status} />}
-                  tabular={false}
-                />
-                <InfoRow
-                  label="Uploaded Files"
-                  value={`${checklist.length - missingItems.length} / ${checklist.length}`}
-                />
-              </dl>
-
-              <div className="rounded-[4px] border border-cou-border bg-cou-bg-page p-3 space-y-1">
-                <p className="text-sm font-semibold text-cou-text-main">
-                  {statusExplanation.title}
-                </p>
-                <p className="text-xs leading-relaxed text-cou-text-muted">
-                  {statusExplanation.body}
-                </p>
-              </div>
-
-              {missingItems.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-xs font-semibold text-cou-text-main">
-                    Missing Documents:
-                  </p>
-                  <ul className="list-disc space-y-1 pl-4 text-xs text-cou-text-muted">
-                    {missingItems.map((m) => (
-                      <li key={m.docType}>{m.label}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
 
               {verificationError && <Alert variant="error" message={verificationError} />}
-
-              {lastVerification && lastVerification.missingTypes.length > 0 && (
-                <Alert
-                  variant="info"
-                  title="Missing Required Documents"
-                  message={`Upload: ${lastVerification.missingTypes
-                    .map((t) => DOCUMENT_RULES[t].label)
-                    .join(', ')}.`}
-                />
-              )}
 
               {lastVerification && lastVerification.exceptionReasons.length > 0 && (
                 <Alert
                   variant="warning"
-                  title="Sent to Admin Exception Review"
                   message={lastVerification.exceptionReasons.join(' ')}
                 />
               )}
 
-              {editable && (
-                <Button
-                  type="button"
-                  variant="primary-blue"
-                  loading={verifying}
-                  disabled={!allUploaded || anyUploading}
-                  onClick={() => void handleRunVerification()}
-                  className="w-full"
-                >
-                  <UploadCloud className="h-4 w-4" aria-hidden="true" />
-                  <span>{verifying ? 'Verifying Documents...' : 'Submit for Verification'}</span>
-                </Button>
-              )}
-
-              {application.status === 'DOCUMENTS_VERIFIED' && (
-                <Link
-                  to="/applicant/payment"
-                  className="inline-flex min-h-[44px] md:min-h-[40px] w-full items-center justify-center gap-2 rounded-[4px] bg-cou-green px-4 py-2 text-sm font-semibold text-white hover:bg-cou-green-dark"
-                >
-                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  <span>Proceed to Payment</span>
-                </Link>
+              {preVerification && (
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="button"
+                    variant="primary-blue"
+                    loading={verifying}
+                    disabled={!allUploaded || anyUploading}
+                    onClick={() => void handleSubmitDocuments()}
+                  >
+                    <span>{verifying ? 'Submitting...' : 'Submit'}</span>
+                  </Button>
+                </div>
               )}
             </div>
           </Card>
-
-          {/* DEV-ONLY: Simulated photo human-presence toggle (removed in B10 cleanup). */}
-          {editable && (
-            <Card title="DEV-ONLY: Photo Check Simulator">
-              <div className="space-y-3">
-                <p className="text-xs text-cou-text-muted">
-                  DEV-ONLY prototype control used when uploading your passport photograph to test
-                  automated human-presence verification.
-                </p>
-                <RadioGroup
-                  name="photo-presence-simulator"
-                  label="Simulate Photo Verification"
-                  value={photoSimulation}
-                  onChange={(val) =>
-                    setPhotoSimulation(val as PhotoPresenceSimulationMode)
-                  }
-                  options={[
-                    {
-                      value: 'HUMAN',
-                      label: 'Human detected (Pass)',
-                      description: 'Default simulated passport photo check.',
-                    },
-                    {
-                      value: 'NO_FACE',
-                      label: 'No face detected (Trigger Exception)',
-                      description: 'Flags DOC_EXCEPTION for Admission Admin review.',
-                    },
-                  ]}
-                />
-              </div>
-            </Card>
-          )}
         </div>
+
+        <aside className="space-y-4 lg:col-span-4">
+          <Card banner="Photo Resize">
+            <a
+              href="https://picresize.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-[44px] items-center justify-between gap-3 rounded-[4px] border border-cou-border bg-white px-4 py-3 text-sm font-semibold text-cou-blue transition-colors hover:border-cou-blue hover:bg-cou-blue-light/30"
+            >
+              <span>picresize.com</span>
+              <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </a>
+          </Card>
+
+          {application.status === 'DOCUMENTS_VERIFIED' && (
+            <Link
+              to="/applicant/payment"
+              className="inline-flex min-h-[44px] md:min-h-[40px] w-full items-center justify-center gap-2 rounded-[4px] bg-cou-green px-4 py-2 text-sm font-semibold text-white hover:bg-cou-green-dark whitespace-nowrap"
+            >
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              <span>Proceed to Payment</span>
+            </Link>
+          )}
+        </aside>
       </div>
     </div>
   );

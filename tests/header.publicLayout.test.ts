@@ -7,6 +7,9 @@ import {
   HEADER_NAV_ITEMS,
   PublicLayout,
 } from '../src/layouts/PublicLayout';
+import { ApplicantLayout } from '../src/layouts/ApplicantLayout';
+import { AdminLayout } from '../src/layouts/AdminLayout';
+import { ToastProvider } from '../src/components/Toast';
 import { ApplicationGuidelinePage } from '../src/pages/public/ApplicationGuidelinePage';
 import { HelplinePage } from '../src/pages/public/HelplinePage';
 import { FaqPage } from '../src/pages/public/FaqPage';
@@ -38,8 +41,10 @@ describe('Public Header Update', () => {
     const headerSlice = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
 
     expect(headerSlice).toContain('<svg');
+    expect(headerSlice).toContain('/assets/aistudio/cou-logo_1054cf99.png');
     expect(headerSlice).toContain('Comilla University');
     expect(headerSlice).toContain('Undergraduate Admission 2026-2027');
+    expect(headerSlice).toContain('href="/"');
 
     // Old header items removed
     expect(headerSlice).not.toContain('Circular');
@@ -91,6 +96,48 @@ describe('Public Header Update', () => {
 
     expect(getBrandDestination(applicantUser)).toBe('/applicant/dashboard');
     expect(getBrandDestination(adminUser)).toBe('/admin/dashboard');
+  });
+
+  it('renders the Comilla University brand header linking to /applicant/dashboard when logged in as Applicant', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: ['/applicant/documents'] },
+        React.createElement(
+          ToastProvider,
+          null,
+          React.createElement(ApplicantLayout, null, React.createElement('div', null, 'Applicant Body'))
+        )
+      )
+    );
+    const headerSlice = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+
+    expect(headerSlice).toContain('/assets/aistudio/cou-logo_1054cf99.png');
+    expect(headerSlice).toContain('Comilla University');
+    expect(headerSlice).toContain('Undergraduate Admission 2026-2027');
+    expect(headerSlice).toContain('href="/applicant/dashboard"');
+    expect(html).not.toContain('Admission Portal');
+  });
+
+  it('renders the Comilla University brand header linking to /admin/dashboard when logged in as Admin', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: ['/admin/applicants'] },
+        React.createElement(
+          ToastProvider,
+          null,
+          React.createElement(AdminLayout, null, React.createElement('div', null, 'Admin Body'))
+        )
+      )
+    );
+    const headerSlice = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+
+    expect(headerSlice).toContain('/assets/aistudio/cou-logo_1054cf99.png');
+    expect(headerSlice).toContain('Comilla University');
+    expect(headerSlice).toContain('Undergraduate Admission 2026-2027');
+    expect(headerSlice).toContain('href="/admin/dashboard"');
+    expect(html).not.toContain('Admission Portal');
   });
 
   it('renders all newly linked public pages cleanly inside PublicLayout', () => {

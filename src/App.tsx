@@ -28,7 +28,7 @@ import { ApplicantPaymentPage } from './pages/applicant/ApplicantPaymentPage';
 import { ApplicantAdmitCardPage } from './pages/applicant/ApplicantAdmitCardPage';
 import { ApplicantSeatPlanPage } from './pages/applicant/ApplicantSeatPlanPage';
 import { ApplicantResultPage } from './pages/applicant/ApplicantResultPage';
-import { ApplicantStatusPlaceholder } from './pages/applicant/ApplicantPlaceholders';
+import { ApplicantStatusPage } from './pages/applicant/ApplicantStatusPage';
 
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { AdminCyclesProgramsPage } from './pages/admin/AdminCyclesProgramsPage';
@@ -126,7 +126,7 @@ export default function App() {
           <Route path="application" element={<ApplicantApplicationPage />} />
           <Route path="documents" element={<ApplicantDocumentsPage />} />
           <Route path="payment" element={<ApplicantPaymentPage />} />
-          <Route path="status" element={<ApplicantStatusPlaceholder />} />
+          <Route path="status" element={<ApplicantStatusPage />} />
           <Route path="admit-card" element={<ApplicantAdmitCardPage />} />
           <Route path="seat-plan" element={<ApplicantSeatPlanPage />} />
           <Route path="result" element={<ApplicantResultPage />} />

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { Applicant } from '../../src/data/types.ts';
+import type { Applicant, ApplicationFormData } from '../../src/data/types.ts';
 import {
   QUOTA_OPTIONS,
   validateDateOfBirth,
@@ -14,6 +14,7 @@ import { validateBody } from '../middleware/validateRequest.ts';
 import { toPublicUser, type ServerRepositories } from '../repositories/index.ts';
 import { academicVerificationService } from '../services/academicVerificationService.ts';
 import { serverAdmitCardService } from '../services/admitCardService.ts';
+import { serverApplicationService } from '../services/applicationService.ts';
 import { serverResultService } from '../services/resultService.ts';
 import { serverSeatPlanService } from '../services/seatPlanService.ts';
 import { notFound, unauthorized } from '../utils/AppError.ts';
@@ -40,6 +41,40 @@ const evaluateEligibilitySchema = z
   .strict()
   .optional()
   .default({});
+
+const createDraftSchema = z
+  .object({
+    cycleId: z.string().trim().min(1, 'Admission cycle ID is required.'),
+    programId: z.string().trim().min(1, 'Admission unit ID is required.'),
+  })
+  .strict();
+
+const changeDraftProgramSchema = z
+  .object({
+    programId: z.string().trim().min(1, 'Admission unit ID is required.'),
+  })
+  .strict();
+
+const saveDraftFormSchema = z
+  .object({
+    dateOfBirth: z.string().max(40).optional().default(''),
+    gender: z.string().max(40).optional().default(''),
+    nationality: z.string().max(80).optional().default(''),
+    religion: z.string().max(60).optional().default(''),
+    bloodGroup: z.string().max(20).optional().default(''),
+    fatherName: z.string().max(120).optional().default(''),
+    motherName: z.string().max(120).optional().default(''),
+    guardianPhone: z.string().max(30).optional().default(''),
+    guardianOccupation: z.string().max(100).optional().default(''),
+    presentAddress: z.string().max(300).optional().default(''),
+    permanentAddress: z.string().max(300).optional().default(''),
+    sameAsPresentAddress: z.boolean().optional().default(false),
+    district: z.string().max(80).optional().default(''),
+    quota: z.string().max(60).optional().default('None'),
+  })
+  .strict();
+
+const emptySubmitSchema = z.object({}).strict().optional().default({});
 
 const updateProfileSchema = z
   .object({
@@ -303,6 +338,141 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
           }
         );
         res.json(evaluation);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.get('/application', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const applicantId = req.user?.applicantId;
+      if (!applicantId) {
+        throw unauthorized('Applicant profile not found.');
+      }
+      const cycleId =
+        typeof req.query.cycleId === 'string' && req.query.cycleId.trim()
+          ? req.query.cycleId.trim()
+          : undefined;
+      const application = await serverApplicationService.getMyApplication(
+        repos,
+        applicantId,
+        cycleId
+      );
+      res.json({ application });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/applications/:id', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      if (!req.user) {
+        throw unauthorized('Authentication required.');
+      }
+      const application = await serverApplicationService.getApplicationById(
+        repos,
+        String(req.params.id),
+        req.user
+      );
+      if (!application) {
+        throw notFound('Application not found.');
+      }
+      res.json({ application });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    '/application/draft',
+    validateBody(createDraftSchema),
+    async (req, res, next) => {
+      try {
+        const applicantId = req.user?.applicantId;
+        if (!applicantId) {
+          throw unauthorized('Applicant profile not found.');
+        }
+        const { cycleId, programId } = req.body as z.infer<typeof createDraftSchema>;
+        const application = await serverApplicationService.createDraft(
+          repos,
+          appEnv,
+          applicantId,
+          cycleId,
+          programId
+        );
+        res.status(201).json({ application });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.patch(
+    '/application/:id/program',
+    validateBody(changeDraftProgramSchema),
+    async (req, res, next) => {
+      try {
+        const applicantId = req.user?.applicantId;
+        if (!applicantId) {
+          throw unauthorized('Applicant profile not found.');
+        }
+        const { programId } = req.body as z.infer<typeof changeDraftProgramSchema>;
+        const application = await serverApplicationService.changeDraftProgram(
+          repos,
+          appEnv,
+          String(req.params.id),
+          applicantId,
+          programId
+        );
+        res.json({ application });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.put(
+    '/application/:id/draft',
+    validateBody(saveDraftFormSchema),
+    async (req, res, next) => {
+      try {
+        const applicantId = req.user?.applicantId;
+        if (!applicantId) {
+          throw unauthorized('Applicant profile not found.');
+        }
+        const formData = req.body as ApplicationFormData;
+        const application = await serverApplicationService.saveDraft(
+          repos,
+          String(req.params.id),
+          applicantId,
+          formData
+        );
+        res.json({ application });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/application/:id/submit',
+    validateBody(emptySubmitSchema),
+    async (req, res, next) => {
+      try {
+        const applicantId = req.user?.applicantId;
+        if (!applicantId) {
+          throw unauthorized('Applicant profile not found.');
+        }
+        const application = await serverApplicationService.submitApplication(
+          repos,
+          appEnv,
+          String(req.params.id),
+          applicantId
+        );
+        res.json({ application });
       } catch (error) {
         next(error);
       }

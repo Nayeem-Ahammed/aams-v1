@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Award,
   Bell,
@@ -20,10 +20,10 @@ import type { Notification, User } from '../data/types';
 import { authService } from '../services/authService';
 import { cycleService } from '../services/cycleService';
 import { notificationService } from '../services/notificationService';
-import { Breadcrumb } from '../components/Breadcrumb';
-import { PortalLogo } from '../components/PortalLogo';
+import { HeaderBrand } from '../components/HeaderBrand';
 import { EmptyState } from '../components/EmptyState';
 import { useToast } from '../components/Toast';
+import { getBrandDestination } from './PublicLayout';
 
 const APPLICANT_LINKS = [
   { to: '/applicant/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -75,8 +75,7 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
   }, [location.pathname]);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
-  const currentLabel =
-    APPLICANT_LINKS.find((item) => item.to === location.pathname)?.label ?? 'Dashboard';
+  const brandTo = getBrandDestination(currentUser ?? ({ role: 'APPLICANT' } as User));
 
   const handleMarkRead = async (id: string) => {
     await notificationService.markAsRead(id);
@@ -89,27 +88,26 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
     navigate('/login');
   };
 
-  const sidebarNav = (
+  const sidebarNav = (showMobileHeader: boolean) => (
     <div className="flex h-full flex-col bg-white">
-      <div className="flex items-center justify-between border-b border-cou-border px-4 py-3.5">
-        <Link to="/" className="flex min-w-0 items-center gap-2.5">
-          <PortalLogo className="h-8 w-8 shrink-0" />
-          <div className="min-w-0">
-            <p className="truncate text-sm font-bold text-cou-text-main">Admission Portal</p>
-            <p className="text-[11px] font-medium text-cou-text-muted">Applicant Workspace</p>
-          </div>
-        </Link>
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(false)}
-          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-cou-text-muted lg:hidden"
-          aria-label="Close sidebar"
-        >
-          <X className="h-5 w-5" />
-        </button>
-      </div>
+      {showMobileHeader && (
+        <div className="flex items-center justify-between gap-2 border-b border-cou-border px-4 py-3.5 lg:hidden">
+          <HeaderBrand to={brandTo} onClick={() => setDrawerOpen(false)} />
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(false)}
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded text-cou-text-muted"
+            aria-label="Close sidebar"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      )}
 
       <nav aria-label="Applicant sidebar navigation" className="flex-1 overflow-y-auto px-3 py-4">
+        <p className="mb-2 px-3 text-[11px] font-bold tracking-wide text-cou-text-muted">
+          Applicant Workspace
+        </p>
         <ul className="space-y-1">
           {APPLICANT_LINKS.map((item) => {
             const Icon = item.icon;
@@ -137,48 +135,24 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-screen overflow-x-clip bg-cou-bg-page text-cou-text-main">
-      {/* Desktop Sidebar 256px */}
-      <aside className="hidden w-[256px] shrink-0 border-r border-cou-border bg-white lg:block">
-        <div className="sticky top-0 h-screen">{sidebarNav}</div>
-      </aside>
-
-      {/* Mobile Drawer */}
-      {drawerOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/40"
-            onClick={() => setDrawerOpen(false)}
-            aria-hidden="true"
-          />
-          <aside className="relative z-50 w-[256px] border-r border-cou-border bg-white">
-            {sidebarNav}
-          </aside>
-        </div>
-      )}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Bar */}
-        <header className="sticky top-0 z-30 flex min-h-[60px] items-center justify-between gap-3 border-b border-cou-border bg-white px-4 md:px-6">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-cou-bg-page text-cou-text-main">
+      {/* Top Brand Header */}
+      <header className="sticky top-0 z-40 h-[72px] border-b border-cou-border bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05)] aams-no-print">
+        <div className="flex h-full items-center justify-between gap-3 px-4 md:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[4px] border border-cou-border text-cou-text-main hover:bg-cou-bg-page lg:hidden"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[4px] border border-cou-border text-cou-text-main hover:bg-cou-bg-page lg:hidden"
               aria-label="Open navigation menu"
             >
               <Menu className="h-5 w-5" />
             </button>
 
-            <Breadcrumb
-              items={[
-                { label: 'Applicant', to: '/applicant/dashboard' },
-                { label: currentLabel },
-              ]}
-            />
+            <HeaderBrand to={brandTo} onClick={() => setDrawerOpen(false)} />
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
             <span className="hidden text-xs font-medium text-cou-text-muted tabular-nums sm:inline">
               Cycle: {cycleName}
             </span>
@@ -245,13 +219,13 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
                   setUserMenuOpen((prev) => !prev);
                   setNotifOpen(false);
                 }}
-                className="inline-flex min-h-[44px] lg:min-h-[38px] items-center gap-2 rounded-[4px] border border-cou-border bg-white px-3 py-1.5 text-xs font-semibold text-cou-text-main hover:bg-cou-bg-page"
+                className="inline-flex min-h-[44px] lg:min-h-[38px] items-center gap-1.5 sm:gap-2 rounded-[4px] border border-cou-border bg-white px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-cou-text-main hover:bg-cou-bg-page"
                 aria-expanded={userMenuOpen}
               >
-                <span className="max-w-[120px] truncate">
+                <span className="max-w-[84px] sm:max-w-[120px] truncate">
                   {currentUser?.fullName ?? 'Applicant'}
                 </span>
-                <ChevronDown className="h-3.5 w-3.5 text-cou-text-muted" aria-hidden="true" />
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-cou-text-muted" aria-hidden="true" />
               </button>
 
               {userMenuOpen && (
@@ -274,9 +248,32 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
               )}
             </div>
           </div>
-        </header>
+        </div>
+      </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-6">{children}</main>
+      <div className="flex flex-1">
+        {/* Desktop Sidebar 256px */}
+        <aside className="hidden w-[256px] shrink-0 border-r border-cou-border bg-white lg:block aams-no-print">
+          <div className="sticky top-[72px] h-[calc(100vh-72px)] overflow-y-auto">
+            {sidebarNav(false)}
+          </div>
+        </aside>
+
+        {/* Mobile Drawer */}
+        {drawerOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <div
+              className="fixed inset-0 bg-slate-900/40"
+              onClick={() => setDrawerOpen(false)}
+              aria-hidden="true"
+            />
+            <aside className="relative z-50 w-[264px] max-w-[85vw] border-r border-cou-border bg-white">
+              {sidebarNav(true)}
+            </aside>
+          </div>
+        )}
+
+        <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 p-4 md:p-6">{children}</main>
       </div>
     </div>
   );

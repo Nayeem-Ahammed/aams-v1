@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { Download } from 'lucide-react';
 import type { AdmissionCycle, Notice, Program } from '../../data/types';
 import { cycleService } from '../../services/cycleService';
 import { programService } from '../../services/programService';
 import { noticeService } from '../../services/noticeService';
+import { createNoticePdfBlobUrl, getNoticePdfFileName } from '../../utils/noticePdf';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
@@ -58,6 +60,25 @@ export function LandingPage() {
   }, [loading, location.hash]);
 
   const selectedProgram = programs.find((p) => p.id === selectedUnitId) ?? programs[0] ?? null;
+
+  const noticePdfUrls = useMemo(() => {
+    const urls: Record<string, string> = {};
+    if (typeof window === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return urls;
+    }
+    for (const notice of notices) {
+      urls[notice.id] = createNoticePdfBlobUrl(notice);
+    }
+    return urls;
+  }, [notices]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(noticePdfUrls).forEach((url) => {
+        if (url) URL.revokeObjectURL(url);
+      });
+    };
+  }, [noticePdfUrls]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-8 px-4 py-8">
@@ -236,39 +257,51 @@ export function LandingPage() {
             />
           ) : (
             <ul className="divide-y divide-cou-border">
-              {notices.map((notice) => (
-                <li
-                  key={notice.id}
-                  className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                >
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <span className="cou-pdf-badge mt-0.5 shrink-0">{notice.pdfLabel}</span>
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-cou-text-main">
-                          {notice.title}
-                        </span>
-                        {notice.category && (
-                          <span className="text-[11px] font-semibold uppercase tracking-wide text-cou-blue-dark">
-                            · {notice.category}
-                          </span>
-                        )}
-                      </div>
-                      {notice.summary && (
-                        <p className="text-xs text-cou-text-muted">{notice.summary}</p>
-                      )}
-                      {notice.attachmentFileName && (
-                        <p className="text-[11px] text-cou-text-muted">
-                          File: {notice.attachmentFileName}
-                        </p>
-                      )}
+              {notices.map((notice) => {
+                const pdfUrl = noticePdfUrls[notice.id] ?? '#notices';
+                const downloadFileName = getNoticePdfFileName(notice);
+                return (
+                  <li
+                    key={notice.id}
+                    className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <a
+                        href={pdfUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group flex min-w-0 items-start gap-3 rounded-[4px] transition-colors hover:bg-cou-bg-page/70"
+                      >
+                        <span className="cou-pdf-badge mt-0.5 shrink-0">{notice.pdfLabel}</span>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium text-cou-text-main group-hover:text-cou-blue group-hover:underline">
+                              {notice.title}
+                            </span>
+                            {notice.category && (
+                              <span className="rounded bg-cou-blue-light px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-cou-blue-dark">
+                                {notice.category}
+                              </span>
+                            )}
+                          </div>
+                          {notice.summary && (
+                            <p className="text-xs text-cou-text-muted">{notice.summary}</p>
+                          )}
+                        </div>
+                      </a>
                     </div>
-                  </div>
-                  <span className="text-xs text-cou-text-muted tabular-nums">
-                    {notice.publishedDate}
-                  </span>
-                </li>
-              ))}
+                    <a
+                      href={pdfUrl}
+                      download={downloadFileName}
+                      title={`Download ${notice.title}`}
+                      aria-label={`Download ${notice.title}`}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border border-cou-border bg-white text-cou-text-muted transition-colors hover:border-cou-blue hover:text-cou-blue"
+                    >
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                    </a>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </Card>

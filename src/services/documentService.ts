@@ -2,6 +2,8 @@ import { isApiMode } from '../config/dataSource';
 import {
   DOCUMENT_RULES,
   getDocumentRule,
+  isDocumentPostVerificationStage,
+  isDocumentRemovalAllowed,
   isDocumentUploadAllowed,
   MAX_PREVIEW_BYTES,
   REQUIRED_DOCUMENT_TYPES,
@@ -17,6 +19,7 @@ import {
   simulatedDelay,
 } from '../data/store';
 import type {
+  AdmitCard,
   Applicant,
   Application,
   Document,
@@ -396,6 +399,13 @@ export const documentService = {
       if (options?.simulate) {
         formData.append('simulate', options.simulate);
       }
+      if (docType === 'PHOTO') {
+        const clientPresence = await checkHumanPresence(file, {
+          ...options,
+          skipBackend: true,
+        });
+        formData.append('humanDetected', clientPresence.passed ? 'true' : 'false');
+      }
       const res = await uploadMultipart<{ document: Document; application: Application }>(
         `/api/applications/${encodeURIComponent(applicationId)}/documents/${encodeURIComponent(docType)}`,
         formData,
@@ -421,7 +431,15 @@ export const documentService = {
       throw new Error('Please submit your application before uploading documents.');
     }
     if (!isDocumentUploadAllowed(app.status)) {
-      throw new Error('Documents are locked and cannot be modified at this stage.');
+      throw new Error(
+        'Documents are locked after admit card publication and cannot be replaced.'
+      );
+    }
+    const admitCards = getCollection<AdmitCard>(AAMS_STORAGE_KEYS.ADMIT_CARDS);
+    if (admitCards.some((c) => c.applicationId === applicationId)) {
+      throw new Error(
+        'Documents are locked after admit card publication and cannot be replaced.'
+      );
     }
 
     const rule = getDocumentRule(docType);
@@ -447,17 +465,32 @@ export const documentService = {
     let width: number | undefined;
     let height: number | undefined;
     let humanPresencePassed: boolean | undefined;
-    let verificationNote = 'Uploaded and awaiting verification.';
+    let verificationNote = 'Uploaded and awaiting submission.';
 
-    if (docType === 'PHOTO') {
+    if (
+      rule.exactWidth !== undefined ||
+      rule.exactHeight !== undefined ||
+      rule.minWidth !== undefined ||
+      rule.minHeight !== undefined
+    ) {
       const dims = await readImageDimensions(file, bytes, mimeType);
       if (!dims) {
         throw new Error(
-          'Unable to verify photograph dimensions. Please upload a valid JPEG or PNG image.'
+          `Unable to verify ${rule.label.toLowerCase()} dimensions. Please upload a valid JPEG or PNG image.`
         );
       }
       width = dims.width;
       height = dims.height;
+
+      if (
+        rule.exactWidth !== undefined &&
+        rule.exactHeight !== undefined &&
+        (width !== rule.exactWidth || height !== rule.exactHeight)
+      ) {
+        throw new Error(
+          `${rule.label} dimensions (${width}×${height} px) must be exactly ${rule.exactWidth}×${rule.exactHeight} px.`
+        );
+      }
 
       if (
         rule.minWidth !== undefined &&
@@ -465,7 +498,7 @@ export const documentService = {
         (width < rule.minWidth || height < rule.minHeight)
       ) {
         throw new Error(
-          `Photo dimensions (${width}×${height} px) are smaller than the minimum ${rule.minWidth}×${rule.minHeight} px.`
+          `${rule.label} dimensions (${width}×${height} px) are smaller than the minimum ${rule.minWidth}×${rule.minHeight} px.`
         );
       }
 
@@ -476,16 +509,36 @@ export const documentService = {
         (aspectRatio < rule.minAspectRatio || aspectRatio > rule.maxAspectRatio)
       ) {
         throw new Error(
-          `Photo aspect ratio (${aspectRatio.toFixed(2)}) must be between ${rule.minAspectRatio} and ${rule.maxAspectRatio} (passport style).`
+          `${rule.label} aspect ratio (${aspectRatio.toFixed(2)}) must be between ${rule.minAspectRatio} and ${rule.maxAspectRatio}.`
         );
       }
+    }
 
+    const isPostVerified = isDocumentPostVerificationStage(app.status);
+
+    if (docType === 'PHOTO') {
       const presence = await checkHumanPresence(file, options);
       humanPresencePassed = presence.passed;
       verificationNote = presence.note;
+
+      if (isPostVerified && humanPresencePassed === false) {
+        throw new Error('Not a human photo. Please upload your own 300×300 px photo.');
+      }
     }
 
     const fileHash = await computeSha256(buffer);
+    const allDocuments = getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS);
+    const previousForType = allDocuments.find(
+      (d) => d.applicationId === applicationId && d.docType === docType
+    );
+
+    const otherRawDocs = allDocuments.filter(
+      (d) => d.applicationId === applicationId && d.docType !== docType
+    );
+    if (isPostVerified && otherRawDocs.some((d) => d.fileHash && d.fileHash === fileHash)) {
+      throw new Error('Duplicate file detected. Photo and Signature must be different files.');
+    }
+
     const previewDataUrl = await createCompressedImagePreview(file, mimeType, rule.maxPreviewBytes);
     const now = new Date().toISOString();
 
@@ -502,19 +555,17 @@ export const documentService = {
       width,
       height,
       humanPresencePassed,
-      verificationStatus: 'PENDING',
-      verificationNote,
+      verificationStatus: isPostVerified ? 'VERIFIED' : 'PENDING',
+      verificationNote: isPostVerified
+        ? docType === 'PHOTO'
+          ? 'Human verification passed (OK). Verified.'
+          : 'Verified automatically.'
+        : verificationNote,
       uploadedAt: now,
     };
 
-    const allDocuments = getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS);
-    const previousForType = allDocuments.find(
-      (d) => d.applicationId === applicationId && d.docType === docType
-    );
-
     // Keep only one active document per (applicationId, docType)
-    const otherAppDocs = allDocuments
-      .filter((d) => d.applicationId === applicationId && d.docType !== docType)
+    const otherAppDocs = otherRawDocs
       .map((d) => {
         // If another document failed solely because it matched the previous hash of this slot, reset it to PENDING
         if (
@@ -546,6 +597,21 @@ export const documentService = {
     const replacedFailedDoc = Boolean(
       previousForType && isDocumentFailedStatus(previousForType.verificationStatus)
     );
+
+    if (docType === 'PHOTO' && humanPresencePassed === false) {
+      const applicants = getCollection<Applicant>(AAMS_STORAGE_KEYS.APPLICANTS);
+      const applicant = applicants.find((a) => a.id === app.applicantId);
+      if (applicant) {
+        nextNotifications.unshift({
+          id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          userId: applicant.userId,
+          title: 'Photo Verification Alert',
+          message: `Uploaded photo for ${app.applicationNo} does not appear to be a human. Please upload your own 300×300 px photo.`,
+          isRead: false,
+          createdAt: now,
+        });
+      }
+    }
 
     if (app.status === 'DOCUMENTS_REJECTED' && !anyOtherFailed) {
       nextApp = {
@@ -624,8 +690,12 @@ export const documentService = {
     if (!app) {
       throw new Error('Application not found.');
     }
-    if (!isDocumentUploadAllowed(app.status)) {
+    if (!isDocumentRemovalAllowed(app.status)) {
       throw new Error('Documents are locked and cannot be removed.');
+    }
+    const admitCards = getCollection<AdmitCard>(AAMS_STORAGE_KEYS.ADMIT_CARDS);
+    if (admitCards.some((c) => c.applicationId === app.id)) {
+      throw new Error('Documents are locked after admit card publication and cannot be removed.');
     }
 
     const nextDocs = allDocs.filter((d) => d.id !== documentId);
@@ -661,7 +731,7 @@ export const documentService = {
     const appDocuments = allDocuments.filter((d) => d.applicationId === applicationId);
 
     // Idempotent return when documents are already verified or in a later stage
-    if (!isDocumentUploadAllowed(app.status)) {
+    if (isDocumentPostVerificationStage(app.status) || !isDocumentUploadAllowed(app.status)) {
       return {
         application: app,
         documents: appDocuments,
@@ -704,30 +774,39 @@ export const documentService = {
       if (doc.sizeBytes <= 0 || doc.sizeBytes > rule.maxSizeBytes) {
         docFailures.push(`${rule.label} exceeds max allowed size (${rule.maxSizeLabel}).`);
       }
-      if (docType === 'PHOTO') {
-        if (
-          rule.minWidth !== undefined &&
-          rule.minHeight !== undefined &&
-          (doc.width === undefined ||
-            doc.height === undefined ||
-            doc.width < rule.minWidth ||
-            doc.height < rule.minHeight)
-        ) {
+      if (
+        rule.exactWidth !== undefined &&
+        rule.exactHeight !== undefined &&
+        (doc.width === undefined ||
+          doc.height === undefined ||
+          doc.width !== rule.exactWidth ||
+          doc.height !== rule.exactHeight)
+      ) {
+        docFailures.push(
+          `${rule.label} dimensions must be exactly ${rule.exactWidth}×${rule.exactHeight} px.`
+        );
+      } else if (
+        rule.minWidth !== undefined &&
+        rule.minHeight !== undefined &&
+        (doc.width === undefined ||
+          doc.height === undefined ||
+          doc.width < rule.minWidth ||
+          doc.height < rule.minHeight)
+      ) {
+        docFailures.push(
+          `${rule.label} dimensions do not meet minimum ${rule.minWidth}×${rule.minHeight} px.`
+        );
+      } else if (
+        doc.width !== undefined &&
+        doc.height !== undefined &&
+        rule.minAspectRatio !== undefined &&
+        rule.maxAspectRatio !== undefined
+      ) {
+        const ratio = doc.width / doc.height;
+        if (ratio < rule.minAspectRatio || ratio > rule.maxAspectRatio) {
           docFailures.push(
-            `Photo dimensions do not meet minimum ${rule.minWidth}×${rule.minHeight} px.`
+            `${rule.label} aspect ratio (${ratio.toFixed(2)}) is outside ${rule.minAspectRatio}–${rule.maxAspectRatio}.`
           );
-        } else if (
-          doc.width !== undefined &&
-          doc.height !== undefined &&
-          rule.minAspectRatio !== undefined &&
-          rule.maxAspectRatio !== undefined
-        ) {
-          const ratio = doc.width / doc.height;
-          if (ratio < rule.minAspectRatio || ratio > rule.maxAspectRatio) {
-            docFailures.push(
-              `Photo aspect ratio (${ratio.toFixed(2)}) is outside ${rule.minAspectRatio}–${rule.maxAspectRatio}.`
-            );
-          }
         }
       }
     }
@@ -737,7 +816,7 @@ export const documentService = {
     if (photoDoc.humanPresencePassed !== true) {
       failureReasonsByType
         .get('PHOTO')!
-        .push('Human presence check: Failed (simulated) — no human face detected.');
+        .push('No human detected in photo — please upload your own human photo.');
     }
 
     // 4. Duplicate-file hash check across different docTypes
@@ -781,9 +860,7 @@ export const documentService = {
         ...doc,
         verificationStatus: 'VERIFIED',
         verificationNote:
-          docType === 'PHOTO'
-            ? 'Human presence check: Passed (simulated). Verified.'
-            : 'Verified automatically.',
+          docType === 'PHOTO' ? 'Human verification passed (OK). Verified.' : 'Verified automatically.',
         rejectionReason: undefined,
       };
     });

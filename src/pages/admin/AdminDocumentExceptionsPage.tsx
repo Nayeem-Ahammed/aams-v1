@@ -277,7 +277,7 @@ export function AdminDocumentExceptionsPage() {
           Document Exceptions Review
         </h1>
         <p className="text-sm text-cou-text-muted">
-          Inspect flagged applicant photographs and transcripts, verify authenticity, and approve
+          Inspect flagged applicant photographs and signatures, verify authenticity, and approve
           or reject with an audit reason.
         </p>
       </header>

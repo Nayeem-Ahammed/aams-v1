@@ -1,6 +1,7 @@
 import {
   SUPPORTED_ACADEMIC_BOARDS,
   type AcademicGroup,
+  type AcademicRecord,
   type AcademicVerifyInput,
   type AcademicVerifyResponse,
   type ApplicantVerificationRecord,
@@ -274,6 +275,30 @@ export const academicVerificationService = {
       } else {
         await repos.applicantVerifications.insert(verification);
       }
+
+      const existingAcademic = await repos.academicRecords.find(
+        (r) => r.applicantId === applicantId
+      );
+      const syncedGroup: AcademicGroup = effectiveGroup ?? existingAcademic[0]?.hscGroup ?? 'SCIENCE';
+      const syncedAcademic: AcademicRecord = {
+        id: existingAcademic[0]?.id ?? `acad_${applicantId}`,
+        applicantId,
+        sscBoard: matched.ssc.board_name,
+        sscRoll: matched.ssc.roll,
+        sscYear: existingAcademic[0]?.sscYear ?? 2024,
+        sscGroup: syncedGroup,
+        sscGpa: matched.ssc.gpa,
+        hscBoard: matched.hsc.board_name,
+        hscRoll: matched.hsc.roll,
+        hscYear: existingAcademic[0]?.hscYear ?? 2026,
+        hscGroup: syncedGroup,
+        hscGpa: matched.hsc.gpa,
+      };
+      if (existingAcademic[0]) {
+        await repos.academicRecords.update(existingAcademic[0].id, syncedAcademic);
+      } else {
+        await repos.academicRecords.insert(syncedAcademic);
+      }
     }
 
     return {
@@ -320,6 +345,15 @@ export const academicVerificationService = {
       await repos.applicantVerifications.update(applicantId, {
         hscGroup: options.hscGroup,
       });
+      const existingAcademic = await repos.academicRecords.find(
+        (r) => r.applicantId === applicantId
+      );
+      if (existingAcademic[0]) {
+        await repos.academicRecords.update(existingAcademic[0].id, {
+          sscGroup: options.hscGroup,
+          hscGroup: options.hscGroup,
+        });
+      }
     }
 
     const cycle = options.cycleId

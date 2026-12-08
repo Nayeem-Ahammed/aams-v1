@@ -1166,9 +1166,9 @@ const TEST_DEFINITIONS: TestDefinition[] = [
         'PHOTO must reject PDF files'
       );
       await assertRejects(
-        () => documentService.uploadDocument(application.id, 'SSC_TRANSCRIPT', txtFile),
-        /PDF, JPEG, or PNG/i,
-        'Transcript must reject text/plain files'
+        () => documentService.uploadDocument(application.id, 'SIGNATURE', txtFile),
+        /JPEG or PNG/i,
+        'SIGNATURE must reject text/plain files'
       );
 
       const stored = await documentService.getMyDocuments(application.id);
@@ -1178,31 +1178,33 @@ const TEST_DEFINITIONS: TestDefinition[] = [
   {
     id: 'test-30',
     group: 'Document handling & verification',
-    name: 'Size rejection rejects oversized photo and transcript without storing',
+    name: 'Size rejection rejects oversized photo and signature (>100 KB) without storing',
     async run() {
       const { application } = await createSubmittedApplication('m2size');
       const oversizedPhoto = makeMockPngFile(
         'big_photo.png',
-        400,
-        450,
+        300,
+        300,
         11,
         DOCUMENT_RULES.PHOTO.maxSizeBytes + 1024
       );
-      const oversizedTranscript = makeMockPdfFile(
-        'big_ssc.pdf',
-        'oversized-ssc',
-        DOCUMENT_RULES.SSC_TRANSCRIPT.maxSizeBytes + 1024
+      const oversizedSig = makeMockPngFile(
+        'big_sig.png',
+        20,
+        100,
+        12,
+        DOCUMENT_RULES.SIGNATURE.maxSizeBytes + 1024
       );
 
       await assertRejects(
         () => documentService.uploadDocument(application.id, 'PHOTO', oversizedPhoto),
         /maximum allowed size/i,
-        'Photo >500 KB must be rejected'
+        'Photo >100 KB must be rejected'
       );
       await assertRejects(
-        () => documentService.uploadDocument(application.id, 'SSC_TRANSCRIPT', oversizedTranscript),
+        () => documentService.uploadDocument(application.id, 'SIGNATURE', oversizedSig),
         /maximum allowed size/i,
-        'Transcript >2 MB must be rejected'
+        'Signature >100 KB must be rejected'
       );
 
       const stored = await documentService.getMyDocuments(application.id);
@@ -1212,33 +1214,32 @@ const TEST_DEFINITIONS: TestDefinition[] = [
   {
     id: 'test-31',
     group: 'Document handling & verification',
-    name: 'Photo dimension (<300x300) and aspect ratio (0.7-1.1) checks reject invalid photos',
+    name: 'Exact dimension checks require 300x300 photo and 20x100 signature',
     async run() {
       const { application } = await createSubmittedApplication('m2dims');
-      const tooSmall = makeMockPngFile('small.png', 250, 280, 1);
-      const tooWide = makeMockPngFile('wide.png', 600, 300, 2);
-      const tooTall = makeMockPngFile('tall.png', 300, 500, 3);
-      const validPhoto = makeMockPngFile('passport.png', 400, 450, 4);
+      const wrongPhoto = makeMockPngFile('wrong_photo.png', 250, 280, 1);
+      const wrongSig = makeMockPngFile('wrong_sig.png', 100, 20, 2);
+      const validPhoto = makeMockPngFile('passport.png', 300, 300, 4);
+      const validSig = makeMockPngFile('signature.png', 20, 100, 5);
 
       await assertRejects(
-        () => documentService.uploadDocument(application.id, 'PHOTO', tooSmall),
+        () => documentService.uploadDocument(application.id, 'PHOTO', wrongPhoto),
         /300×300 px/,
-        'Photo below 300x300 must be rejected'
+        'Photo != 300x300 must be rejected'
       );
       await assertRejects(
-        () => documentService.uploadDocument(application.id, 'PHOTO', tooWide),
-        /aspect ratio/i,
-        'Photo aspect >1.1 must be rejected'
-      );
-      await assertRejects(
-        () => documentService.uploadDocument(application.id, 'PHOTO', tooTall),
-        /aspect ratio/i,
-        'Photo aspect <0.7 must be rejected'
+        () => documentService.uploadDocument(application.id, 'SIGNATURE', wrongSig),
+        /20×100 px/,
+        'Signature != 20x100 must be rejected'
       );
 
-      const uploaded = await documentService.uploadDocument(application.id, 'PHOTO', validPhoto);
-      assertEqual(uploaded.document.width, 400, 'Valid photo width saved');
-      assertEqual(uploaded.document.height, 450, 'Valid photo height saved');
+      const uploadedPhoto = await documentService.uploadDocument(application.id, 'PHOTO', validPhoto);
+      assertEqual(uploadedPhoto.document.width, 300, 'Valid photo width saved');
+      assertEqual(uploadedPhoto.document.height, 300, 'Valid photo height saved');
+
+      const uploadedSig = await documentService.uploadDocument(application.id, 'SIGNATURE', validSig);
+      assertEqual(uploadedSig.document.width, 20, 'Valid signature width saved');
+      assertEqual(uploadedSig.document.height, 100, 'Valid signature height saved');
     },
   },
   {
@@ -1250,19 +1251,15 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         application.id,
         'PHOTO',
-        makeMockPngFile('photo.png', 400, 450, 10)
-      );
-      await documentService.uploadDocument(
-        application.id,
-        'SSC_TRANSCRIPT',
-        makeMockPdfFile('ssc.pdf', 'ssc-doc')
+        makeMockPngFile('photo.png', 300, 300, 10),
+        { simulate: 'HUMAN' }
       );
 
       const res = await documentService.runAutomatedVerification(application.id);
       assertEqual(res.verified, false, 'Must not verify while document missing');
       assertEqual(res.application.status, 'SUBMITTED', 'Status must stay SUBMITTED');
       assertEqual(res.missingTypes.length, 1, 'Should report 1 missing document');
-      assertEqual(res.missingTypes[0], 'HSC_TRANSCRIPT', 'Should identify HSC_TRANSCRIPT');
+      assertEqual(res.missingTypes[0], 'SIGNATURE', 'Should identify SIGNATURE');
     },
   },
   {
@@ -1278,7 +1275,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       assertEqual(res.application.status, 'DOCUMENTS_VERIFIED', 'Status transitions to DOCUMENTS_VERIFIED');
       assert(
         res.documents.every((d) => d.verificationStatus === 'VERIFIED'),
-        'All 3 documents should be VERIFIED'
+        'All 2 documents should be VERIFIED'
       );
 
       const notifsAfterFirst = await notificationService.getNotificationsByUser(user.id);
@@ -1294,28 +1291,29 @@ const TEST_DEFINITIONS: TestDefinition[] = [
   {
     id: 'test-34',
     group: 'Document handling & verification',
-    name: 'No-face failure flags DOC_EXCEPTION and replacing failed photo restores SUBMITTED',
+    name: 'Non-human photo notifies immediately, flags DOC_EXCEPTION, and replacing restores SUBMITTED',
     async run() {
-      const { application } = await createSubmittedApplication('m2noface');
+      const { user, application } = await createSubmittedApplication('m2noface');
       await documentService.uploadDocument(
         application.id,
         'PHOTO',
-        makeMockPngFile('portrait.png', 400, 450, 21),
+        makeMockPngFile('portrait.png', 300, 300, 21),
         { simulate: 'NO_FACE' }
       );
-      await documentService.uploadDocument(
-        application.id,
-        'SSC_TRANSCRIPT',
-        makeMockPdfFile('ssc.pdf', 'ssc-noface')
+      const alertNotifs = await notificationService.getNotificationsByUser(user.id);
+      assert(
+        alertNotifs.some((n) => n.title === 'Photo Verification Alert'),
+        'Non-human photo must trigger immediate notification'
       );
+
       await documentService.uploadDocument(
         application.id,
-        'HSC_TRANSCRIPT',
-        makeMockPdfFile('hsc.pdf', 'hsc-noface')
+        'SIGNATURE',
+        makeMockPngFile('sig.png', 20, 100, 22)
       );
 
       const flagged = await documentService.runAutomatedVerification(application.id);
-      assertEqual(flagged.verified, false, 'No-face photo must fail verification');
+      assertEqual(flagged.verified, false, 'Non-human photo must fail verification');
       assertEqual(flagged.application.status, 'DOC_EXCEPTION', 'Should transition to DOC_EXCEPTION');
       const photoDoc = flagged.documents.find((d) => d.docType === 'PHOTO');
       assertEqual(photoDoc?.verificationStatus, 'FAILED', 'Photo must be marked FAILED');
@@ -1324,7 +1322,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const replaced = await documentService.uploadDocument(
         application.id,
         'PHOTO',
-        makeMockPngFile('portrait_ok.png', 400, 450, 22),
+        makeMockPngFile('portrait_ok.png', 300, 300, 23),
         { simulate: 'HUMAN' }
       );
       assertEqual(
@@ -1340,14 +1338,22 @@ const TEST_DEFINITIONS: TestDefinition[] = [
     name: 'Duplicate file hash across different docTypes triggers DOC_EXCEPTION',
     async run() {
       const { application } = await createSubmittedApplication('m2dup');
-      await documentService.uploadDocument(
+      const photoRes = await documentService.uploadDocument(
         application.id,
         'PHOTO',
-        makeMockPngFile('photo.png', 400, 450, 31)
+        makeMockPngFile('photo.png', 300, 300, 31),
+        { simulate: 'HUMAN' }
       );
-      const duplicatePdf = makeMockPdfFile('same.pdf', 'identical-transcript-bytes');
-      await documentService.uploadDocument(application.id, 'SSC_TRANSCRIPT', duplicatePdf);
-      await documentService.uploadDocument(application.id, 'HSC_TRANSCRIPT', duplicatePdf);
+      const sigRes = await documentService.uploadDocument(
+        application.id,
+        'SIGNATURE',
+        makeMockPngFile('sig.png', 20, 100, 32)
+      );
+      // Simulate duplicate fileHash collision
+      const docs = getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS).map((d) =>
+        d.id === sigRes.document.id ? { ...d, fileHash: photoRes.document.fileHash } : d
+      );
+      setCollection(AAMS_STORAGE_KEYS.DOCUMENTS, docs);
 
       const res = await documentService.runAutomatedVerification(application.id);
       assertEqual(res.verified, false, 'Duplicate file hash must fail verification');
@@ -1366,46 +1372,63 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const { application } = await createSubmittedApplication('m2replace');
       await documentService.uploadDocument(
         application.id,
-        'SSC_TRANSCRIPT',
-        makeMockPdfFile('ssc_v1.pdf', 'v1')
+        'SIGNATURE',
+        makeMockPngFile('sig_v1.png', 20, 100, 41)
       );
       const second = await documentService.uploadDocument(
         application.id,
-        'SSC_TRANSCRIPT',
-        makeMockPdfFile('ssc_v2.pdf', 'v2')
+        'SIGNATURE',
+        makeMockPngFile('sig_v2.png', 20, 100, 42)
       );
 
       const docs = await documentService.getMyDocuments(application.id);
-      const sscDocs = docs.filter((d) => d.docType === 'SSC_TRANSCRIPT');
-      assertEqual(sscDocs.length, 1, 'Only one active document per docType must remain');
-      assertEqual(sscDocs[0].id, second.document.id, 'Latest upload should be the active document');
-      assertEqual(sscDocs[0].verificationStatus, 'PENDING', 'Replaced document resets to PENDING');
+      const sigDocs = docs.filter((d) => d.docType === 'SIGNATURE');
+      assertEqual(sigDocs.length, 1, 'Only one active document per docType must remain');
+      assertEqual(sigDocs[0].id, second.document.id, 'Latest upload should be the active document');
+      assertEqual(sigDocs[0].verificationStatus, 'PENDING', 'Replaced document resets to PENDING');
     },
   },
   {
     id: 'test-37',
     group: 'Document handling & verification',
-    name: 'Documents are locked after DOCUMENTS_VERIFIED',
+    name: 'Documents can be replaced until admit card publish, then lock',
     async run() {
       const { application } = await createSubmittedApplication('m2lock');
       const docs = await uploadCompleteValidSet(application.id, 'lock');
       await documentService.runAutomatedVerification(application.id);
+
+      const replaced = await documentService.uploadDocument(
+        application.id,
+        'PHOTO',
+        makeMockPngFile('new_photo.png', 300, 300, 45),
+        { simulate: 'HUMAN' }
+      );
+      assertEqual(replaced.application.status, 'DOCUMENTS_VERIFIED', 'Status stays DOCUMENTS_VERIFIED');
+      assertEqual(replaced.document.verificationStatus, 'VERIFIED', 'Replaced photo stays VERIFIED');
+
+      await assertRejects(
+        () => documentService.removeDocument(docs[1].id),
+        /locked/i,
+        'Cannot remove after DOCUMENTS_VERIFIED'
+      );
+
+      // Lock once admin publishes admit card
+      const apps = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS);
+      setCollection(
+        AAMS_STORAGE_KEYS.APPLICATIONS,
+        apps.map((a) => (a.id === application.id ? { ...a, status: 'ADMIT_CARD_ISSUED' } : a))
+      );
 
       await assertRejects(
         () =>
           documentService.uploadDocument(
             application.id,
             'PHOTO',
-            makeMockPngFile('new_photo.png', 400, 450, 45)
+            makeMockPngFile('after_admit.png', 300, 300, 46),
+            { simulate: 'HUMAN' }
           ),
         /locked/i,
-        'Cannot upload after DOCUMENTS_VERIFIED'
-      );
-
-      await assertRejects(
-        () => documentService.removeDocument(docs[0].id),
-        /locked/i,
-        'Cannot remove after DOCUMENTS_VERIFIED'
+        'Cannot replace after ADMIT_CARD_ISSUED'
       );
     },
   },
@@ -1419,17 +1442,12 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         one.application.id,
         'PHOTO',
-        makeMockPngFile('noface_one.png', 400, 450, 51)
+        makeMockPngFile('noface_one.png', 300, 300, 51)
       );
       await documentService.uploadDocument(
         one.application.id,
-        'SSC_TRANSCRIPT',
-        makeMockPdfFile('ssc1.pdf', 'ssc-ok')
-      );
-      await documentService.uploadDocument(
-        one.application.id,
-        'HSC_TRANSCRIPT',
-        makeMockPdfFile('hsc1.pdf', 'hsc-ok')
+        'SIGNATURE',
+        makeMockPngFile('sig1.png', 20, 100, 53)
       );
       await documentService.runAutomatedVerification(one.application.id);
       await authService.logout();
@@ -1439,17 +1457,12 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         two.application.id,
         'PHOTO',
-        makeMockPngFile('noface_two.png', 400, 450, 52)
+        makeMockPngFile('noface_two.png', 300, 300, 52)
       );
       await documentService.uploadDocument(
         two.application.id,
-        'SSC_TRANSCRIPT',
-        makeMockPdfFile('ssc2.pdf', 'ssc-rej')
-      );
-      await documentService.uploadDocument(
-        two.application.id,
-        'HSC_TRANSCRIPT',
-        makeMockPdfFile('hsc2.pdf', 'hsc-rej')
+        'SIGNATURE',
+        makeMockPngFile('sig2.png', 20, 100, 54)
       );
       await documentService.runAutomatedVerification(two.application.id);
       await authService.logout();
@@ -1508,17 +1521,12 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         application.id,
         'PHOTO',
-        makeMockPngFile('noface_req.png', 400, 450, 61)
+        makeMockPngFile('noface_req.png', 300, 300, 61)
       );
       await documentService.uploadDocument(
         application.id,
-        'SSC_TRANSCRIPT',
-        makeMockPdfFile('ssc.pdf', 'ssc-req')
-      );
-      await documentService.uploadDocument(
-        application.id,
-        'HSC_TRANSCRIPT',
-        makeMockPdfFile('hsc.pdf', 'hsc-req')
+        'SIGNATURE',
+        makeMockPngFile('sig_req.png', 20, 100, 62)
       );
       await documentService.runAutomatedVerification(application.id);
       await authService.logout();
@@ -1603,7 +1611,8 @@ const TEST_DEFINITIONS: TestDefinition[] = [
           documentService.uploadDocument(
             victim.application.id,
             'PHOTO',
-            makeMockPngFile('spoof.png', 400, 450, 77)
+            makeMockPngFile('spoof.png', 300, 300, 77),
+            { simulate: 'HUMAN' }
           ),
         /Access denied/i,
         'Cannot upload document to another applicant application'
@@ -1629,17 +1638,12 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         application.id,
         'PHOTO',
-        makeMockPngFile('noface_initial.png', 400, 450, 81)
+        makeMockPngFile('noface_initial.png', 300, 300, 81)
       );
       await documentService.uploadDocument(
         application.id,
-        'SSC_TRANSCRIPT',
-        makeMockPdfFile('ssc.pdf', 'ssc-reup')
-      );
-      await documentService.uploadDocument(
-        application.id,
-        'HSC_TRANSCRIPT',
-        makeMockPdfFile('hsc.pdf', 'hsc-reup')
+        'SIGNATURE',
+        makeMockPngFile('sig_reup.png', 20, 100, 83)
       );
       await documentService.runAutomatedVerification(application.id);
       await authService.logout();
@@ -1657,7 +1661,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const reuploaded = await documentService.uploadDocument(
         application.id,
         'PHOTO',
-        makeMockPngFile('clear_photo.png', 400, 450, 82),
+        makeMockPngFile('clear_photo.png', 300, 300, 82),
         { simulate: 'HUMAN' }
       );
       assertEqual(
@@ -4239,20 +4243,15 @@ async function uploadCompleteValidSet(
   const r1 = await documentService.uploadDocument(
     applicationId,
     'PHOTO',
-    makeMockPngFile(`photo_${tag}.png`, 400, 450, 91),
+    makeMockPngFile(`photo_${tag}.png`, 300, 300, 91),
     { simulate: 'HUMAN' }
   );
   const r2 = await documentService.uploadDocument(
     applicationId,
-    'SSC_TRANSCRIPT',
-    makeMockPdfFile(`ssc_${tag}.pdf`, `ssc-${tag}`)
+    'SIGNATURE',
+    makeMockPngFile(`sig_${tag}.png`, 20, 100, 92)
   );
-  const r3 = await documentService.uploadDocument(
-    applicationId,
-    'HSC_TRANSCRIPT',
-    makeMockPdfFile(`hsc_${tag}.pdf`, `hsc-${tag}`)
-  );
-  return [r1.document, r2.document, r3.document];
+  return [r1.document, r2.document];
 }
 
 async function createVerifiedDocumentsApplication(suffix: string): Promise<{

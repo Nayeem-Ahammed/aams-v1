@@ -29,12 +29,16 @@ export function uploadSingleDocument(req: Request, res: Response, next: NextFunc
 
     if (err instanceof multer.MulterError) {
       if (err.code === 'LIMIT_FILE_SIZE') {
+        const limitLabel =
+          MAX_UPLOAD_BYTES >= 1024 * 1024
+            ? `${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))} MB`
+            : `${Math.round(MAX_UPLOAD_BYTES / 1024)} KB`;
         next(
           new AppError(
             413,
             'PAYLOAD_TOO_LARGE',
-            `Uploaded file exceeds the maximum allowed size (${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))} MB).`,
-            { file: 'Uploaded file exceeds the maximum allowed size.' }
+            `Uploaded file exceeds the maximum allowed size (${limitLabel}).`,
+            { file: `Uploaded file exceeds the ${limitLabel} size limit.` }
           )
         );
         return;

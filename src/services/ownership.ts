@@ -1,3 +1,4 @@
+import { isApiMode } from '../config/dataSource';
 import type { Applicant, Application, Notification, UserRole } from '../data/types';
 import { AAMS_STORAGE_KEYS, getCollection, getStorageItem } from '../data/store';
 
@@ -21,6 +22,7 @@ function getActiveSessionSync(): StoredSession | null {
 }
 
 export function assertUserOwnership(targetUserId: string): void {
+  if (isApiMode()) return;
   const session = getActiveSessionSync();
   if (session?.role === 'APPLICANT' && session.userId !== targetUserId) {
     throw new Error('Access denied: you cannot access another user account or notifications.');
@@ -28,6 +30,7 @@ export function assertUserOwnership(targetUserId: string): void {
 }
 
 export function assertApplicantOwnership(targetApplicantId: string): void {
+  if (isApiMode()) return;
   const session = getActiveSessionSync();
   if (session?.role !== 'APPLICANT') return;
 
@@ -39,6 +42,7 @@ export function assertApplicantOwnership(targetApplicantId: string): void {
 }
 
 export function assertApplicationOwnership(applicationId: string): void {
+  if (isApiMode()) return;
   const session = getActiveSessionSync();
   if (session?.role !== 'APPLICANT') return;
 
@@ -50,6 +54,7 @@ export function assertApplicationOwnership(applicationId: string): void {
 }
 
 export function assertNotificationOwnership(notificationId: string): void {
+  if (isApiMode()) return;
   const session = getActiveSessionSync();
   if (session?.role !== 'APPLICANT') return;
 
@@ -61,6 +66,7 @@ export function assertNotificationOwnership(notificationId: string): void {
 }
 
 export function assertAdminOrNoApplicantRestriction(): void {
+  if (isApiMode()) return;
   const session = getActiveSessionSync();
   if (session?.role === 'APPLICANT') {
     throw new Error('Access denied: applicants cannot list other applicants or cycle applications.');
@@ -68,6 +74,7 @@ export function assertAdminOrNoApplicantRestriction(): void {
 }
 
 export function assertAdminAccess(): void {
+  if (isApiMode()) return;
   const session = getActiveSessionSync();
   if (!session || session.role !== 'ADMIN') {
     throw new Error('Access denied: Admin privileges are required for this action.');

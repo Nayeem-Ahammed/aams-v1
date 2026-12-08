@@ -4,7 +4,7 @@ import { Menu, X } from 'lucide-react';
 import type { User } from '../data/types';
 import { sessionService } from '../services/sessionService';
 
-const COU_LOGO_SRC = '/assets/aistudio/cou-logo_1054cf99.png';
+import { HeaderBrand } from '../components/HeaderBrand';
 
 interface HeaderNavItem {
   label: string;
@@ -31,21 +31,27 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
-    sessionService
-      .getSessionUser()
-      .then((user) => {
-        if (mounted) {
-          setSessionUser(user);
-        }
-      })
-      .catch(() => {
-        if (mounted) {
-          setSessionUser(null);
-        }
-      });
+    const syncUser = () => {
+      sessionService
+        .getSessionUser()
+        .then((user) => {
+          if (mounted) {
+            setSessionUser(user);
+          }
+        })
+        .catch(() => {
+          if (mounted) {
+            setSessionUser(null);
+          }
+        });
+    };
+
+    syncUser();
+    window.addEventListener('storage', syncUser);
 
     return () => {
       mounted = false;
+      window.removeEventListener('storage', syncUser);
     };
   }, [location.pathname]);
 
@@ -67,26 +73,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
       {/* Fixed Top Header */}
       <header className="fixed inset-x-0 top-0 z-40 h-[72px] border-b border-cou-border bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05)] aams-no-print">
         <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-4 px-4">
-          <Link
-            to={brandTo}
-            className="flex min-w-0 shrink-0 items-center gap-2.5 sm:gap-3"
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            <img
-              src={COU_LOGO_SRC}
-              alt="Comilla University Logo"
-              className="h-9 w-9 shrink-0 object-contain sm:h-10 sm:w-10"
-            />
-
-            <span className="flex min-w-0 flex-col leading-tight">
-              <span className="truncate text-sm font-bold tracking-tight text-cou-text-main sm:text-base lg:text-lg">
-                Comilla University
-              </span>
-              <span className="truncate text-[11px] font-medium text-cou-text-muted lg:text-xs">
-                Undergraduate Admission 2026-2027
-              </span>
-            </span>
-          </Link>
+          <HeaderBrand to={brandTo} onClick={() => setMobileMenuOpen(false)} />
 
           <nav
             aria-label="Primary navigation"
@@ -152,12 +139,8 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
 
       {/* Footer */}
       <footer className="border-t border-cou-border bg-cou-bg-page py-6 text-xs text-cou-text-muted">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4">
-          <p>
-            Admission Portal (Prototype) — Automated Admission Management System (Phase 1
-            Frontend Prototype using browser localStorage).
-          </p>
-          <div className="flex items-center gap-4">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-center gap-3 px-4 text-center">
+          <div className="flex flex-wrap items-center justify-center gap-4">
             <Link to="/login" className="hover:text-cou-blue">
               Applicant Login
             </Link>
@@ -170,6 +153,11 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
               Admin
             </Link>
           </div>
+          <p className="text-center">
+            © 2026 Comilla University. All rights reserved.
+            <br />
+            Developed by ICT-17
+          </p>
         </div>
       </footer>
     </div>

@@ -7,7 +7,9 @@ import { requireRole } from '../middleware/role.ts';
 import { uploadSingleDocument } from '../middleware/upload.ts';
 import type { ServerRepositories } from '../repositories/index.ts';
 import { serverDocumentService } from '../services/documentService.ts';
+import { checkServerHumanPresence } from '../services/photoVerification.ts';
 import { badRequest } from '../utils/AppError.ts';
+import { validateDocumentBuffer } from '../utils/fileValidation.ts';
 
 function buildContentDisposition(fileName: string, download: boolean): string {
   const mode = download ? 'attachment' : 'inline';
@@ -22,6 +24,40 @@ export function createDocumentRouter(repos: ServerRepositories, appEnv: AppEnv):
   const router = Router();
   const requireAuth = createRequireAuth(repos, appEnv);
   const uploadLimiter = createDocumentUploadLimiter();
+
+  router.post(
+    '/documents/verify-human-photo',
+    uploadLimiter,
+    uploadSingleDocument,
+    async (req, res, next) => {
+      try {
+        if (!req.file) {
+          throw badRequest('Please select a photo to verify.', 'VALIDATION_ERROR', {
+            file: 'Please select a photo to verify.',
+          });
+        }
+        const validated = validateDocumentBuffer('PHOTO', req.file.buffer);
+        const simulate =
+          typeof req.body?.simulate === 'string' ? req.body.simulate : undefined;
+        const humanDetected =
+          typeof req.body?.humanDetected === 'string' ? req.body.humanDetected : undefined;
+
+        const result = await checkServerHumanPresence(
+          {
+            originalName: req.file.originalname,
+            buffer: req.file.buffer,
+            mimeType: validated.mimeType,
+            simulate,
+            humanDetected,
+          },
+          appEnv
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   router.get('/applications/:id/documents', requireAuth, async (req, res, next) => {
     try {
@@ -71,6 +107,8 @@ export function createDocumentRouter(repos: ServerRepositories, appEnv: AppEnv):
         }
         const simulate =
           typeof req.body?.simulate === 'string' ? req.body.simulate : undefined;
+        const humanDetected =
+          typeof req.body?.humanDetected === 'string' ? req.body.humanDetected : undefined;
 
         const result = await serverDocumentService.uploadDocument(
           repos,
@@ -82,7 +120,8 @@ export function createDocumentRouter(repos: ServerRepositories, appEnv: AppEnv):
             originalname: req.file.originalname,
           },
           req.user!,
-          simulate
+          simulate,
+          humanDetected
         );
 
         res.status(201).json(result);

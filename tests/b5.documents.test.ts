@@ -45,7 +45,6 @@ function makeJpegBuffer(width: number, height: number, extraBytes = 0): Buffer {
 
   if (extraBytes <= 0) return sof;
   const app0Len = extraBytes + 2;
-  // Build SOI + APPn comment padding + SOF0 + EOI
   const commentPayload = Buffer.alloc(app0Len + 2);
   commentPayload[0] = 0xff;
   commentPayload[1] = 0xfe;
@@ -53,7 +52,7 @@ function makeJpegBuffer(width: number, height: number, extraBytes = 0): Buffer {
   return Buffer.concat([sof.subarray(0, 2), commentPayload, sof.subarray(2)]);
 }
 
-function makePdfBuffer(label = 'AAMS Transcript', extraBytes = 0): Buffer {
+function makePdfBuffer(label = 'AAMS Document', extraBytes = 0): Buffer {
   const base = Buffer.from(`%PDF-1.4\n% ${label}\n1 0 obj\n<<>>\nendobj\n%%EOF\n`, 'utf8');
   if (extraBytes <= 0) return base;
   return Buffer.concat([base, Buffer.alloc(extraBytes, 0x20)]);
@@ -152,7 +151,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  it('uploads valid JPEG photo (>=300x300, valid ratio), PDF and PNG transcripts under UPLOAD_DIR with UUID names and omits storageKey/paths', async () => {
+  it('uploads valid JPEG photo (300x300, <=100 KB) and PNG signature (20x100, <=100 KB) under UPLOAD_DIR with UUID names and omits storageKey/paths', async () => {
     const app = createApp({ env: testEnv, repos });
     const { agent, csrfToken, applicant } = await registerApplicant(app, 'doc1@example.com');
     const application = await seedApplication(repos, applicant.id);
@@ -160,7 +159,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     const photoRes = await agent
       .post(`/api/applications/${application.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makeJpegBuffer(360, 450), {
+      .attach('file', makeJpegBuffer(300, 300), {
         filename: 'passport.jpg',
         contentType: 'image/jpeg',
       });
@@ -168,38 +167,31 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(photoRes.status).toBe(201);
     expect(photoRes.body.document.docType).toBe('PHOTO');
     expect(photoRes.body.document.mimeType).toBe('image/jpeg');
-    expect(photoRes.body.document.width).toBe(360);
-    expect(photoRes.body.document.height).toBe(450);
+    expect(photoRes.body.document.width).toBe(300);
+    expect(photoRes.body.document.height).toBe(300);
+    expect(photoRes.body.document.humanPresencePassed).toBe(true);
     expect(photoRes.body.document.storageKey).toBeUndefined();
     expect(JSON.stringify(photoRes.body)).not.toContain(uploadDir);
 
-    const sscRes = await agent
-      .post(`/api/applications/${application.id}/documents/SSC_TRANSCRIPT`)
+    const sigRes = await agent
+      .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePdfBuffer('SSC 2024'), {
-        filename: 'ssc.pdf',
-        contentType: 'application/pdf',
-      });
-
-    expect(sscRes.status).toBe(201);
-    expect(sscRes.body.document.mimeType).toBe('application/pdf');
-    expect(sscRes.body.document.storageKey).toBeUndefined();
-
-    const hscRes = await agent
-      .post(`/api/applications/${application.id}/documents/HSC_TRANSCRIPT`)
-      .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(800, 1000), {
-        filename: 'hsc.png',
+      .attach('file', makePngBuffer(20, 100), {
+        filename: 'signature.png',
         contentType: 'image/png',
       });
 
-    expect(hscRes.status).toBe(201);
-    expect(hscRes.body.document.mimeType).toBe('image/png');
+    expect(sigRes.status).toBe(201);
+    expect(sigRes.body.document.docType).toBe('SIGNATURE');
+    expect(sigRes.body.document.mimeType).toBe('image/png');
+    expect(sigRes.body.document.width).toBe(20);
+    expect(sigRes.body.document.height).toBe(100);
+    expect(sigRes.body.document.storageKey).toBeUndefined();
 
     const storedFiles = await fs.readdir(uploadDir);
-    expect(storedFiles).toHaveLength(3);
+    expect(storedFiles).toHaveLength(2);
     for (const name of storedFiles) {
-      expect(name).toMatch(/^[0-9a-f-]{36}\.(jpg|png|pdf)$/);
+      expect(name).toMatch(/^[0-9a-f-]{36}\.(jpg|png)$/);
     }
   });
 
@@ -221,7 +213,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(exeRes.body.error.message.toLowerCase()).toContain('executable');
 
     const txtRes = await agent
-      .post(`/api/applications/${application.id}/documents/SSC_TRANSCRIPT`)
+      .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
       .attach('file', Buffer.from('This is plain text disguised as a JPEG file.', 'utf8'), {
         filename: 'notes.jpg',
@@ -241,42 +233,44 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(await repos.documents.list()).toHaveLength(0);
   });
 
-  it('rejects oversized photo, small photo dimensions, bad aspect ratio, oversized transcript, PDF as PHOTO, and invalid docType', async () => {
+  it('rejects >100 KB photo/signature, non-300x300 photo, non-20x100 signature, PDF uploads, and invalid docType', async () => {
     const app = createApp({ env: testEnv, repos });
     const { agent, csrfToken, applicant } = await registerApplicant(app, 'limits@example.com');
     const application = await seedApplication(repos, applicant.id);
 
-    // Photo > 500 KB
-    const tooLargePhoto = makePngBuffer(400, 450, DOCUMENT_RULES.PHOTO.maxSizeBytes + 1024);
+    // Photo > 100 KB
+    const tooLargePhoto = makePngBuffer(300, 300, DOCUMENT_RULES.PHOTO.maxSizeBytes + 1024);
     const largePhotoRes = await agent
       .post(`/api/applications/${application.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
       .attach('file', tooLargePhoto, { filename: 'large.png', contentType: 'image/png' });
     expect([400, 413]).toContain(largePhotoRes.status);
 
-    // Photo < 300x300
-    const smallPhotoRes = await agent
+    // Photo != 300x300
+    const wrongPhotoDims = await agent
       .post(`/api/applications/${application.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(250, 280), { filename: 'small.png', contentType: 'image/png' });
-    expect(smallPhotoRes.status).toBe(400);
+      .attach('file', makePngBuffer(400, 450), { filename: 'wrong_dims.png', contentType: 'image/png' });
+    expect(wrongPhotoDims.status).toBe(400);
+    expect(wrongPhotoDims.body.error.message).toContain('300×300');
 
-    // Photo wrong aspect ratio (600x300 = 2.0 > 1.1)
-    const ratioPhotoRes = await agent
-      .post(`/api/applications/${application.id}/documents/PHOTO`)
+    // Signature > 100 KB
+    const tooLargeSig = makePngBuffer(20, 100, DOCUMENT_RULES.SIGNATURE.maxSizeBytes + 1024);
+    const largeSigRes = await agent
+      .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makeJpegBuffer(600, 300), { filename: 'wide.jpg', contentType: 'image/jpeg' });
-    expect(ratioPhotoRes.status).toBe(400);
+      .attach('file', tooLargeSig, { filename: 'big_sig.png', contentType: 'image/png' });
+    expect([400, 413]).toContain(largeSigRes.status);
 
-    // Transcript > 2 MB -> Multer 413
-    const hugeTranscript = makePdfBuffer('TooBig', DOCUMENT_RULES.SSC_TRANSCRIPT.maxSizeBytes + 2048);
-    const largeTranscriptRes = await agent
-      .post(`/api/applications/${application.id}/documents/SSC_TRANSCRIPT`)
+    // Signature != 20x100
+    const wrongSigDims = await agent
+      .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', hugeTranscript, { filename: 'big.pdf', contentType: 'application/pdf' });
-    expect(largeTranscriptRes.status).toBe(413);
+      .attach('file', makeJpegBuffer(100, 20), { filename: 'wrong_sig.jpg', contentType: 'image/jpeg' });
+    expect(wrongSigDims.status).toBe(400);
+    expect(wrongSigDims.body.error.message).toContain('20×100');
 
-    // PHOTO as PDF (even renamed .jpg)
+    // PHOTO as PDF
     const pdfAsPhotoRes = await agent
       .post(`/api/applications/${application.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
@@ -287,17 +281,27 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(pdfAsPhotoRes.status).toBe(400);
     expect(pdfAsPhotoRes.body.error.message).toContain('PDF');
 
+    // SIGNATURE as PDF
+    const pdfAsSigRes = await agent
+      .post(`/api/applications/${application.id}/documents/SIGNATURE`)
+      .set('X-CSRF-Token', csrfToken)
+      .attach('file', makePdfBuffer('NotASig'), {
+        filename: 'sig.png',
+        contentType: 'image/png',
+      });
+    expect(pdfAsSigRes.status).toBe(400);
+
     // Invalid docType in URL
     const badTypeRes = await agent
-      .post(`/api/applications/${application.id}/documents/PASSPORT_COPY`)
+      .post(`/api/applications/${application.id}/documents/SSC_TRANSCRIPT`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(400, 450), { filename: 'p.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(300, 300), { filename: 'p.png', contentType: 'image/png' });
     expect(badTypeRes.status).toBe(400);
 
     expect(await repos.documents.list()).toHaveLength(0);
   });
 
-  it('allows upload only in SUBMITTED, DOC_EXCEPTION, and DOCUMENTS_REJECTED, returning 409 in DRAFT, DOCUMENTS_VERIFIED and CONFIRMED', async () => {
+  it('allows replacement before admit card publication (including DOCUMENTS_VERIFIED and CONFIRMED), blocks removal after verification, and returns 409 once admit card is published', async () => {
     const app = createApp({ env: testEnv, repos });
     const { agent, csrfToken, applicant } = await registerApplicant(app, 'status@example.com');
 
@@ -305,30 +309,80 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     const draftRes = await agent
       .post(`/api/applications/${draftApp.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(400, 450), { filename: 'p.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(300, 300), { filename: 'p.png', contentType: 'image/png' });
     expect(draftRes.status).toBe(409);
 
+    // DOCUMENTS_VERIFIED allows replacing valid photo & stays DOCUMENTS_VERIFIED + VERIFIED
     const verifiedApp = await seedApplication(repos, applicant.id, {
-      id: 'app_verified_lock',
+      id: 'app_verified_replace',
       applicationNo: 'AAMS-2026-900001',
       status: 'DOCUMENTS_VERIFIED',
     });
-    const verRes = await agent
+    const verReplaceRes = await agent
       .post(`/api/applications/${verifiedApp.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(400, 450), { filename: 'p.png', contentType: 'image/png' });
-    expect(verRes.status).toBe(409);
+      .attach('file', makePngBuffer(300, 300), { filename: 'p.png', contentType: 'image/png' });
+    expect(verReplaceRes.status).toBe(201);
+    expect(verReplaceRes.body.application.status).toBe('DOCUMENTS_VERIFIED');
+    expect(verReplaceRes.body.document.verificationStatus).toBe('VERIFIED');
 
+    // Removing a verified document is blocked (409)
+    const verDelRes = await agent
+      .delete(`/api/documents/${verReplaceRes.body.document.id}`)
+      .set('X-CSRF-Token', csrfToken);
+    expect(verDelRes.status).toBe(409);
+
+    // Non-human photo replacement in CONFIRMED is rejected (400) without losing CONFIRMED status
     const confirmedApp = await seedApplication(repos, applicant.id, {
-      id: 'app_confirmed_lock',
+      id: 'app_confirmed_replace',
       applicationNo: 'AAMS-2026-900002',
       status: 'CONFIRMED',
     });
-    const confRes = await agent
+    const nonHumanConfRes = await agent
       .post(`/api/applications/${confirmedApp.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(400, 450), { filename: 'p.png', contentType: 'image/png' });
-    expect(confRes.status).toBe(409);
+      .field('humanDetected', 'false')
+      .attach('file', makePngBuffer(300, 300), { filename: 'cat.png', contentType: 'image/png' });
+    expect(nonHumanConfRes.status).toBe(400);
+
+    // Valid replacement in CONFIRMED succeeds and keeps CONFIRMED + VERIFIED
+    const validConfRes = await agent
+      .post(`/api/applications/${confirmedApp.id}/documents/PHOTO`)
+      .set('X-CSRF-Token', csrfToken)
+      .attach('file', makeJpegBuffer(300, 300), { filename: 'human.jpg', contentType: 'image/jpeg' });
+    expect(validConfRes.status).toBe(201);
+    expect(validConfRes.body.application.status).toBe('CONFIRMED');
+    expect(validConfRes.body.document.verificationStatus).toBe('VERIFIED');
+
+    // Once Admin publishes/issues the Admit Card (ADMIT_CARD_ISSUED), replace is blocked (409)
+    const issuedApp = await seedApplication(repos, applicant.id, {
+      id: 'app_admit_issued_lock',
+      applicationNo: 'AAMS-2026-900003',
+      status: 'ADMIT_CARD_ISSUED',
+    });
+    const issuedRes = await agent
+      .post(`/api/applications/${issuedApp.id}/documents/PHOTO`)
+      .set('X-CSRF-Token', csrfToken)
+      .attach('file', makePngBuffer(300, 300), { filename: 'p2.png', contentType: 'image/png' });
+    expect(issuedRes.status).toBe(409);
+    expect(issuedRes.body.error.message.toLowerCase()).toContain('admit card');
+
+    // Even if an AdmitCard record exists while app status is CONFIRMED, replace is blocked (409)
+    await repos.admitCards.insert({
+      id: 'ac_lock_test',
+      applicantId: applicant.id,
+      cycleId: confirmedApp.cycleId,
+      applicationId: confirmedApp.id,
+      rollNumber: 'A-0001',
+      issuedAt: new Date().toISOString(),
+      examDate: '2026-07-01',
+      examTime: '10:00 AM',
+    });
+    const cardLockRes = await agent
+      .post(`/api/applications/${confirmedApp.id}/documents/PHOTO`)
+      .set('X-CSRF-Token', csrfToken)
+      .attach('file', makePngBuffer(300, 300), { filename: 'late.png', contentType: 'image/png' });
+    expect(cardLockRes.status).toBe(409);
   });
 
   it('replaces the same docType cleanly and deletes the old file from disk', async () => {
@@ -339,7 +393,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     const first = await agent
       .post(`/api/applications/${application.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(400, 450, 10), { filename: 'first.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(300, 300, 10), { filename: 'first.png', contentType: 'image/png' });
     expect(first.status).toBe(201);
 
     const filesAfterFirst = await fs.readdir(uploadDir);
@@ -348,7 +402,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     const second = await agent
       .post(`/api/applications/${application.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makeJpegBuffer(420, 480), { filename: 'second.jpg', contentType: 'image/jpeg' });
+      .attach('file', makeJpegBuffer(300, 300), { filename: 'second.jpg', contentType: 'image/jpeg' });
     expect(second.status).toBe(201);
 
     const filesAfterSecond = await fs.readdir(uploadDir);
@@ -360,7 +414,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(docs[0].fileName).toBe('second.jpg');
   });
 
-  it('keeps SUBMITTED when documents are missing, verifies complete valid set idempotently to DOCUMENTS_VERIFIED with one Notification', async () => {
+  it('keeps SUBMITTED when signature is missing, verifies complete valid set idempotently to DOCUMENTS_VERIFIED with one Notification', async () => {
     const app = createApp({ env: testEnv, repos });
     const { agent, csrfToken, user, applicant } = await registerApplicant(app, 'verify@example.com');
     const application = await seedApplication(repos, applicant.id);
@@ -368,25 +422,20 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     await agent
       .post(`/api/applications/${application.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(400, 450), { filename: 'photo.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(300, 300), { filename: 'photo.png', contentType: 'image/png' });
 
     const incompleteVerify = await agent
       .post(`/api/applications/${application.id}/documents/verify`)
       .set('X-CSRF-Token', csrfToken);
     expect(incompleteVerify.status).toBe(200);
     expect(incompleteVerify.body.outcome).toBe('MISSING');
-    expect(incompleteVerify.body.missingTypes).toEqual(['SSC_TRANSCRIPT', 'HSC_TRANSCRIPT']);
+    expect(incompleteVerify.body.missingTypes).toEqual(['SIGNATURE']);
     expect(incompleteVerify.body.application.status).toBe('SUBMITTED');
 
     await agent
-      .post(`/api/applications/${application.id}/documents/SSC_TRANSCRIPT`)
+      .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePdfBuffer('SSC Unique'), { filename: 'ssc.pdf', contentType: 'application/pdf' });
-
-    await agent
-      .post(`/api/applications/${application.id}/documents/HSC_TRANSCRIPT`)
-      .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePdfBuffer('HSC Unique'), { filename: 'hsc.pdf', contentType: 'application/pdf' });
+      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
 
     const okVerify1 = await agent
       .post(`/api/applications/${application.id}/documents/verify`)
@@ -407,24 +456,26 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(notifications[0].title).toBe('Documents Verified');
   });
 
-  it('flags DOC_EXCEPTION on no-face simulation, ignores simulate field in production, and flags duplicate fileHash across docTypes', async () => {
+  it('notifies immediately and flags DOC_EXCEPTION on non-human photo, ignores simulate in production, and flags duplicate fileHash', async () => {
     const devApp = createApp({ env: testEnv, repos });
-    const { agent, csrfToken, applicant } = await registerApplicant(devApp, 'noface@example.com');
+    const { agent, csrfToken, user, applicant } = await registerApplicant(devApp, 'noface@example.com');
     const app1 = await seedApplication(repos, applicant.id);
 
-    await agent
+    const nonHumanUpload = await agent
       .post(`/api/applications/${app1.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .field('simulate', 'NO_FACE')
-      .attach('file', makePngBuffer(400, 450), { filename: 'clean.png', contentType: 'image/png' });
+      .field('humanDetected', 'false')
+      .attach('file', makePngBuffer(300, 300), { filename: 'cat.png', contentType: 'image/png' });
+    expect(nonHumanUpload.status).toBe(201);
+    expect(nonHumanUpload.body.document.humanPresencePassed).toBe(false);
+
+    const immediateAlertNotifs = await repos.notifications.find((n) => n.userId === user.id);
+    expect(immediateAlertNotifs.some((n) => n.title === 'Photo Verification Alert')).toBe(true);
+
     await agent
-      .post(`/api/applications/${app1.id}/documents/SSC_TRANSCRIPT`)
+      .post(`/api/applications/${app1.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePdfBuffer('SSC 1'), { filename: 'ssc.pdf', contentType: 'application/pdf' });
-    await agent
-      .post(`/api/applications/${app1.id}/documents/HSC_TRANSCRIPT`)
-      .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePdfBuffer('HSC 1'), { filename: 'hsc.pdf', contentType: 'application/pdf' });
+      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
 
     const noFaceVerify = await agent
       .post(`/api/applications/${app1.id}/documents/verify`)
@@ -433,24 +484,23 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(noFaceVerify.body.outcome).toBe('DOC_EXCEPTION');
     expect(noFaceVerify.body.application.status).toBe('DOC_EXCEPTION');
 
-    // Duplicate file used for two different docTypes -> DOC_EXCEPTION
+    // Duplicate fileHash across PHOTO & SIGNATURE -> DOC_EXCEPTION
     const dupApp = await seedApplication(repos, applicant.id, {
       id: 'app_dup_hash',
       applicationNo: 'AAMS-2026-900010',
     });
-    const sharedPdf = makePdfBuffer('Shared Content');
-    await agent
+    const photoUp = await agent
       .post(`/api/applications/${dupApp.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(400, 450), { filename: 'ok.png', contentType: 'image/png' });
-    await agent
-      .post(`/api/applications/${dupApp.id}/documents/SSC_TRANSCRIPT`)
+      .attach('file', makePngBuffer(300, 300), { filename: 'ok.png', contentType: 'image/png' });
+    const sigUp = await agent
+      .post(`/api/applications/${dupApp.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', sharedPdf, { filename: 'ssc.pdf', contentType: 'application/pdf' });
-    await agent
-      .post(`/api/applications/${dupApp.id}/documents/HSC_TRANSCRIPT`)
-      .set('X-CSRF-Token', csrfToken)
-      .attach('file', sharedPdf, { filename: 'hsc.pdf', contentType: 'application/pdf' });
+      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
+    // Simulate identical fileHash collision in DB
+    await repos.documents.update(sigUp.body.document.id, {
+      fileHash: photoUp.body.document.fileHash,
+    });
 
     const dupVerify = await agent
       .post(`/api/applications/${dupApp.id}/documents/verify`)
@@ -479,7 +529,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
       .post(`/api/applications/${prodAppRec.id}/documents/PHOTO`)
       .set('X-CSRF-Token', prodCsrf)
       .field('simulate', 'NO_FACE')
-      .attach('file', makePngBuffer(400, 450), { filename: 'portrait.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(300, 300), { filename: 'portrait.png', contentType: 'image/png' });
     expect(prodPhoto.status).toBe(201);
     expect(prodPhoto.body.document.humanPresencePassed).toBe(true);
   });
@@ -491,19 +541,15 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
       applicationNo: 'AAMS-2026-880001',
     });
 
-    // Upload noface photo + 2 transcripts -> verify -> DOC_EXCEPTION
+    // Upload noface photo + signature -> verify -> DOC_EXCEPTION
     await applicantSession.agent
       .post(`/api/applications/${appRec.id}/documents/PHOTO`)
       .set('X-CSRF-Token', applicantSession.csrfToken)
-      .attach('file', makePngBuffer(400, 450), { filename: 'selfie_noface.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(300, 300), { filename: 'selfie_noface.png', contentType: 'image/png' });
     await applicantSession.agent
-      .post(`/api/applications/${appRec.id}/documents/SSC_TRANSCRIPT`)
+      .post(`/api/applications/${appRec.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', applicantSession.csrfToken)
-      .attach('file', makePdfBuffer('SSC'), { filename: 'ssc.pdf', contentType: 'application/pdf' });
-    await applicantSession.agent
-      .post(`/api/applications/${appRec.id}/documents/HSC_TRANSCRIPT`)
-      .set('X-CSRF-Token', applicantSession.csrfToken)
-      .attach('file', makePdfBuffer('HSC'), { filename: 'hsc.pdf', contentType: 'application/pdf' });
+      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
     await applicantSession.agent
       .post(`/api/applications/${appRec.id}/documents/verify`)
       .set('X-CSRF-Token', applicantSession.csrfToken);
@@ -566,7 +612,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     const reuploadRes = await applicantSession.agent
       .post(`/api/applications/${appRec.id}/documents/PHOTO`)
       .set('X-CSRF-Token', applicantSession.csrfToken)
-      .attach('file', makePngBuffer(400, 450), { filename: 'clear_face.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(300, 300), { filename: 'clear_face.png', contentType: 'image/png' });
     expect(reuploadRes.status).toBe(201);
     expect(reuploadRes.body.application.status).toBe('SUBMITTED');
 
@@ -610,15 +656,11 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     await agent
       .post(`/api/applications/${application.id}/documents/PHOTO`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(400, 450), { filename: 'p.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(300, 300), { filename: 'p.png', contentType: 'image/png' });
     await agent
-      .post(`/api/applications/${application.id}/documents/SSC_TRANSCRIPT`)
+      .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePdfBuffer('SSC atomic'), { filename: 'ssc.pdf', contentType: 'application/pdf' });
-    await agent
-      .post(`/api/applications/${application.id}/documents/HSC_TRANSCRIPT`)
-      .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePdfBuffer('HSC atomic'), { filename: 'hsc.pdf', contentType: 'application/pdf' });
+      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
 
     const originalInsert = repos.notifications.insert.bind(repos.notifications);
     repos.notifications.insert = async () => {
@@ -649,14 +691,14 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     const photoUpload = await owner.agent
       .post(`/api/applications/${application.id}/documents/PHOTO`)
       .set('X-CSRF-Token', owner.csrfToken)
-      .attach('file', makePngBuffer(400, 450), { filename: 'owner.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(300, 300), { filename: 'owner.png', contentType: 'image/png' });
     const photoId = photoUpload.body.document.id as string;
 
-    const pdfUpload = await owner.agent
-      .post(`/api/applications/${application.id}/documents/SSC_TRANSCRIPT`)
+    const sigUpload = await owner.agent
+      .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', owner.csrfToken)
-      .attach('file', makePdfBuffer('SSC PDF'), { filename: 'ssc.pdf', contentType: 'application/pdf' });
-    const pdfId = pdfUpload.body.document.id as string;
+      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
+    const sigId = sigUpload.body.document.id as string;
 
     // Missing CSRF token -> 403
     const noCsrf = await owner.agent
@@ -678,25 +720,20 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(ownerThumb.status).toBe(200);
     expect(ownerThumb.headers['cache-control']).toContain('private');
 
-    // PDF thumbnail -> 404 NO_THUMBNAIL
-    const pdfThumb = await owner.agent.get(`/api/documents/${pdfId}/thumbnail`);
-    expect(pdfThumb.status).toBe(404);
-    expect(pdfThumb.body.error.code).toBe('NO_THUMBNAIL');
-
     // Admin download with ?download=1 -> attachment, nosniff, private no-store
-    const adminDownload = await admin.agent.get(`/api/documents/${pdfId}/file?download=1`);
+    const adminDownload = await admin.agent.get(`/api/documents/${sigId}/file?download=1`);
     expect(adminDownload.status).toBe(200);
-    expect(adminDownload.headers['content-type']).toContain('application/pdf');
+    expect(adminDownload.headers['content-type']).toContain('image/png');
     expect(adminDownload.headers['x-content-type-options']).toBe('nosniff');
     expect(adminDownload.headers['cache-control']).toContain('private');
     expect(adminDownload.headers['content-disposition']).toContain('attachment');
 
-    // Path traversal storageKey attempt blocked (403)
+    // Path traversal storageKey attempt blocked (403) + PDF thumbnail NO_THUMBNAIL
     await repos.documents.insert({
       id: 'doc_traversal_test',
       applicationId: application.id,
       applicantId: owner.applicant.id,
-      docType: 'HSC_TRANSCRIPT',
+      docType: 'SIGNATURE',
       fileName: 'evil.pdf',
       mimeType: 'application/pdf',
       sizeBytes: 100,
@@ -705,6 +742,9 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
       uploadedAt: new Date().toISOString(),
       storageKey: '../../etc/passwd',
     });
+    const pdfThumb = await owner.agent.get('/api/documents/doc_traversal_test/thumbnail');
+    expect(pdfThumb.status).toBe(404);
+    expect(pdfThumb.body.error.code).toBe('NO_THUMBNAIL');
     const traversalRes = await owner.agent.get('/api/documents/doc_traversal_test/file');
     expect(traversalRes.status).toBe(403);
   });
@@ -718,11 +758,11 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
       agent
         .post(`/api/applications/${application.id}/documents/PHOTO`)
         .set('X-CSRF-Token', csrfToken)
-        .attach('file', makePngBuffer(400, 450, 1), { filename: 'p1.png', contentType: 'image/png' }),
+        .attach('file', makePngBuffer(300, 300, 1), { filename: 'p1.png', contentType: 'image/png' }),
       agent
         .post(`/api/applications/${application.id}/documents/PHOTO`)
         .set('X-CSRF-Token', csrfToken)
-        .attach('file', makePngBuffer(410, 460, 2), { filename: 'p2.png', contentType: 'image/png' }),
+        .attach('file', makePngBuffer(300, 300, 2), { filename: 'p2.png', contentType: 'image/png' }),
     ]);
 
     expect(r1.status).toBe(201);
@@ -736,23 +776,49 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     // Consume remaining 28 uploads (total 30 allowed) and verify 31st returns 429
     for (let i = 0; i < 28; i += 1) {
       const okRes = await agent
-        .post(`/api/applications/${application.id}/documents/SSC_TRANSCRIPT`)
+        .post(`/api/applications/${application.id}/documents/SIGNATURE`)
         .set('X-CSRF-Token', csrfToken)
-        .attach('file', makePdfBuffer(`SSC_${i}`), {
-          filename: `ssc_${i}.pdf`,
-          contentType: 'application/pdf',
+        .attach('file', makePngBuffer(20, 100, i + 1), {
+          filename: `sig_${i}.png`,
+          contentType: 'image/png',
         });
       expect(okRes.status).toBe(201);
     }
 
     const rateLimitedRes = await agent
-      .post(`/api/applications/${application.id}/documents/SSC_TRANSCRIPT`)
+      .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePdfBuffer('SSC_31'), {
-        filename: 'ssc_31.pdf',
-        contentType: 'application/pdf',
+      .attach('file', makePngBuffer(20, 100, 99), {
+        filename: 'sig_31.png',
+        contentType: 'image/png',
       });
     expect(rateLimitedRes.status).toBe(429);
     expect(rateLimitedRes.body.error.code).toBe('RATE_LIMITED');
+  });
+
+  it('verifies human-vs-other photo via POST /api/documents/verify-human-photo for local and API callers', async () => {
+    const app = createApp({ env: testEnv, repos });
+    const { agent, csrfToken } = await getCsrfAgent(app);
+
+    const okRes = await agent
+      .post('/api/documents/verify-human-photo')
+      .set('X-CSRF-Token', csrfToken)
+      .attach('file', makePngBuffer(300, 300), { filename: 'portrait.png', contentType: 'image/png' });
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.passed).toBe(true);
+
+    const badRes = await agent
+      .post('/api/documents/verify-human-photo')
+      .set('X-CSRF-Token', csrfToken)
+      .field('humanDetected', 'false')
+      .attach('file', makePngBuffer(300, 300), { filename: 'cat.png', contentType: 'image/png' });
+    expect(badRes.status).toBe(200);
+    expect(badRes.body.passed).toBe(false);
+
+    const wrongDimRes = await agent
+      .post('/api/documents/verify-human-photo')
+      .set('X-CSRF-Token', csrfToken)
+      .attach('file', makePngBuffer(100, 100), { filename: 'small.png', contentType: 'image/png' });
+    expect(wrongDimRes.status).toBe(400);
   });
 });

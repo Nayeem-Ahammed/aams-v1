@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
+import { isApiMode } from '../../config/dataSource';
 import type {
   AcademicRecord,
   AdmissionCycle,
+  ApplicantVerificationRecord,
   Application,
   Notification,
+  Payment,
   Program,
   User,
 } from '../../data/types';
@@ -17,122 +20,22 @@ import {
   InfoRow,
   LoadingState,
   StatusBadge,
-  Stepper,
-  type StepperStep,
+  WindingStatusTracker,
 } from '../../components';
+import { academicDatasetClientService } from '../../services/academicDatasetClientService';
 import { academicRecordService } from '../../services/academicRecordService';
+import { admitCardService, type ApplicantAdmitCardView } from '../../services/admitCardService';
 import { applicantProfileService } from '../../services/applicantProfileService';
+import { buildLiveApplicationMilestones } from '../../services/applicationJourney';
 import { applicationService, getNextAction } from '../../services/applicationService';
 import { authService } from '../../services/authService';
 import { cycleService } from '../../services/cycleService';
+import { documentService, type DocumentChecklistItem } from '../../services/documentService';
 import { notificationService } from '../../services/notificationService';
+import { paymentService } from '../../services/paymentService';
 import { programService } from '../../services/programService';
-
-function buildJourneySteps(
-  application: Application | null,
-  hasAcademicRecord: boolean
-): StepperStep[] {
-  const status = application?.status;
-  const submittedOrLater = Boolean(status && status !== 'DRAFT');
-  const docsVerifiedOrLater = Boolean(
-    status &&
-      [
-        'DOCUMENTS_VERIFIED',
-        'PAYMENT_PENDING',
-        'PAYMENT_FAILED',
-        'CONFIRMED',
-        'ADMIT_CARD_ISSUED',
-        'SEAT_ASSIGNED',
-        'RESULT_PUBLISHED',
-      ].includes(status)
-  );
-  const confirmedOrLater = Boolean(
-    status &&
-      ['CONFIRMED', 'ADMIT_CARD_ISSUED', 'SEAT_ASSIGNED', 'RESULT_PUBLISHED'].includes(status)
-  );
-  const admitIssuedOrLater = Boolean(
-    status && ['ADMIT_CARD_ISSUED', 'SEAT_ASSIGNED', 'RESULT_PUBLISHED'].includes(status)
-  );
-  const seatAssignedOrLater = Boolean(
-    status && ['SEAT_ASSIGNED', 'RESULT_PUBLISHED'].includes(status)
-  );
-
-  return [
-    {
-      id: 'eligibility',
-      label: 'Eligibility',
-      status: hasAcademicRecord ? 'completed' : 'current',
-    },
-    {
-      id: 'application',
-      label: 'Application',
-      status: submittedOrLater
-        ? 'completed'
-        : hasAcademicRecord
-          ? 'current'
-          : 'upcoming',
-    },
-    {
-      id: 'documents',
-      label: 'Documents',
-      status:
-        status === 'DOC_EXCEPTION' || status === 'DOCUMENTS_REJECTED'
-          ? 'error'
-          : docsVerifiedOrLater
-            ? 'completed'
-            : status === 'SUBMITTED'
-              ? 'current'
-              : 'upcoming',
-    },
-    {
-      id: 'payment',
-      label: 'Payment',
-      status:
-        status === 'PAYMENT_FAILED'
-          ? 'error'
-          : confirmedOrLater
-            ? 'completed'
-            : status === 'DOCUMENTS_VERIFIED' || status === 'PAYMENT_PENDING'
-              ? 'current'
-              : 'upcoming',
-    },
-    {
-      id: 'confirmed',
-      label: 'Confirmed',
-      status: admitIssuedOrLater
-        ? 'completed'
-        : status === 'CONFIRMED'
-          ? 'current'
-          : 'upcoming',
-    },
-    {
-      id: 'admit-card',
-      label: 'Admit Card',
-      status: admitIssuedOrLater
-        ? 'completed'
-        : 'upcoming',
-    },
-    {
-      id: 'seat-plan',
-      label: 'Seat Plan',
-      status: seatAssignedOrLater
-        ? 'completed'
-        : status === 'ADMIT_CARD_ISSUED'
-          ? 'current'
-          : 'upcoming',
-    },
-    {
-      id: 'result',
-      label: 'Result',
-      status:
-        status === 'RESULT_PUBLISHED'
-          ? 'completed'
-          : status === 'SEAT_ASSIGNED'
-            ? 'current'
-            : 'upcoming',
-    },
-  ];
-}
+import { resultService, type ApplicantResultView } from '../../services/resultService';
+import { seatPlanService, type ApplicantSeatView } from '../../services/seatPlanService';
 
 function formatShortDate(iso?: string): string {
   if (!iso) return '—';
@@ -154,8 +57,14 @@ export function ApplicantDashboardPage() {
   const [user, setUser] = useState<User | null>(null);
   const [cycle, setCycle] = useState<AdmissionCycle | null>(null);
   const [academicRecord, setAcademicRecord] = useState<AcademicRecord | null>(null);
+  const [verification, setVerification] = useState<ApplicantVerificationRecord | null>(null);
   const [application, setApplication] = useState<Application | null>(null);
   const [program, setProgram] = useState<Program | null>(null);
+  const [checklist, setChecklist] = useState<DocumentChecklistItem[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [admitCardView, setAdmitCardView] = useState<ApplicantAdmitCardView | null>(null);
+  const [seatView, setSeatView] = useState<ApplicantSeatView | null>(null);
+  const [resultView, setResultView] = useState<ApplicantResultView | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
 
   useEffect(() => {
@@ -191,23 +100,43 @@ export function ApplicantDashboardPage() {
       setNotifications(notifList);
 
       if (applicant) {
-        // Note: academicRecordService and applicationService stay local until migrated;
-        // notifications, user, cycle, and program already read from the server in api mode.
-        const [record, app] = await Promise.all([
-          academicRecordService.getMyAcademicRecord(applicant.id),
-          activeCycle
-            ? applicationService.getMyApplication(applicant.id, activeCycle.id)
-            : Promise.resolve(null),
-        ]);
+        const [record, serverVerification, app, paymentList, admitCard, seat, result] =
+          await Promise.all([
+            academicRecordService.getMyAcademicRecord(applicant.id),
+            isApiMode()
+              ? academicDatasetClientService.getMyVerification().catch(() => null)
+              : Promise.resolve(null),
+            activeCycle
+              ? applicationService.getMyApplication(applicant.id, activeCycle.id)
+              : Promise.resolve(null),
+            paymentService.getMyPayments(applicant.id).catch(() => []),
+            admitCardService.getMyAdmitCard(applicant.id).catch(() => null),
+            seatPlanService.getMySeat(applicant.id).catch(() => null),
+            resultService.getMyResult(applicant.id).catch(() => null),
+          ]);
         if (!mountedRef.current) return;
         setAcademicRecord(record);
+        setVerification(serverVerification);
         setApplication(app);
+        setPayments(paymentList);
+        setAdmitCardView(admitCard);
+        setSeatView(seat);
+        setResultView(result);
 
         if (app) {
-          const prog = await programService.getProgramById(app.programId);
-          if (mountedRef.current) setProgram(prog);
+          const [prog, docs] = await Promise.all([
+            programService.getProgramById(app.programId),
+            app.status !== 'DRAFT'
+              ? documentService.getDocumentChecklist(app.id).catch(() => [])
+              : Promise.resolve([]),
+          ]);
+          if (mountedRef.current) {
+            setProgram(prog);
+            setChecklist(docs);
+          }
         } else {
           setProgram(null);
+          setChecklist([]);
         }
       }
 
@@ -224,6 +153,34 @@ export function ApplicantDashboardPage() {
     void loadDashboard();
   }, [loadDashboard]);
 
+  const milestones = useMemo(
+    () =>
+      buildLiveApplicationMilestones({
+        academicRecord,
+        verification,
+        application,
+        program,
+        cycle,
+        checklist,
+        payments,
+        admitCardView,
+        seatView,
+        resultView,
+      }),
+    [
+      academicRecord,
+      verification,
+      application,
+      program,
+      cycle,
+      checklist,
+      payments,
+      admitCardView,
+      seatView,
+      resultView,
+    ]
+  );
+
   const handleMarkNotificationRead = async (id: string) => {
     await notificationService.markAsRead(id);
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
@@ -237,8 +194,8 @@ export function ApplicantDashboardPage() {
     return <ErrorState message={error} onRetry={() => void loadDashboard()} />;
   }
 
-  const nextAction = getNextAction(application, Boolean(academicRecord));
-  const steps = buildJourneySteps(application, Boolean(academicRecord));
+  const hasAcademicRecord = Boolean(academicRecord || verification);
+  const nextAction = getNextAction(application, hasAcademicRecord);
 
   return (
     <div className="space-y-6">
@@ -254,9 +211,22 @@ export function ApplicantDashboardPage() {
         </p>
       </header>
 
-      <Card banner="Admission Journey">
-        <Stepper steps={steps} />
-      </Card>
+      <section
+        aria-label="Admission Journey"
+        className="overflow-hidden rounded-[4px] border border-cou-border bg-white"
+      >
+        <div className="cou-section-banner flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-white">Admission Journey</h2>
+          <Link
+            to="/applicant/status"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-white/95 hover:text-white hover:underline whitespace-nowrap shrink-0"
+          >
+            <span>Open Application Status &amp; Stage Preview</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+        <WindingStatusTracker embedded compact milestones={milestones} />
+      </section>
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-12 lg:items-start">
         <Card title="Current Application & Next Step" className="lg:col-span-8">

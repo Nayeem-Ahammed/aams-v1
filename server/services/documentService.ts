@@ -4,6 +4,8 @@ import path from 'node:path';
 import {
   DOCUMENT_RULES,
   getDocumentRule,
+  isDocumentPostVerificationStage,
+  isDocumentRemovalAllowed,
   isDocumentUploadAllowed,
   REQUIRED_DOCUMENT_TYPES,
 } from '../../src/data/documentRules.ts';
@@ -25,7 +27,7 @@ import {
   type ServerRepositories,
   type StoredDocument,
 } from '../repositories/index.ts';
-import { conflict, forbidden, notFound } from '../utils/AppError.ts';
+import { badRequest, conflict, forbidden, notFound } from '../utils/AppError.ts';
 import { atomicWriteFile, ensureDir, fileExists } from '../utils/atomicFile.ts';
 import {
   parseDocumentTypeParam,
@@ -120,7 +122,8 @@ export const serverDocumentService = {
     rawDocType: string,
     file: { buffer: Buffer; originalname: string },
     actor: AuthenticatedRequestUser,
-    simulate?: string
+    simulate?: string,
+    humanDetected?: string
   ): Promise<{ document: Document; application: Application }> {
     if (actor.role !== 'APPLICANT' || !actor.applicantId) {
       throw forbidden('Only applicants can upload application documents.');
@@ -140,23 +143,48 @@ export const serverDocumentService = {
       throw conflict('Please submit your application before uploading documents.');
     }
     if (!isDocumentUploadAllowed(initialApp.status)) {
-      throw conflict('Documents are locked and cannot be modified at this stage.');
+      throw conflict(
+        'Documents are locked after admit card publication and cannot be replaced.'
+      );
+    }
+    const existingAdmitCard = (
+      await repos.admitCards.find((c) => c.applicationId === applicationId)
+    )[0];
+    if (existingAdmitCard) {
+      throw conflict(
+        'Documents are locked after admit card publication and cannot be replaced.'
+      );
     }
 
     // Validate magic bytes, rule limits, dimensions, aspect ratio, and compute SHA-256
     const validated = validateDocumentBuffer(docType, file.buffer);
     const safeFileName = sanitizeClientFileName(file.originalname, validated.extension);
+    const isPostVerified = isDocumentPostVerificationStage(initialApp.status);
 
     let humanPresencePassed: boolean | undefined;
-    let verificationNote = 'Uploaded and awaiting verification.';
+    let verificationNote = 'Uploaded and awaiting submission.';
 
     if (docType === 'PHOTO') {
       const presence = await checkServerHumanPresence(
-        { originalName: safeFileName, simulate },
+        {
+          originalName: safeFileName,
+          buffer: file.buffer,
+          mimeType: validated.mimeType,
+          simulate,
+          humanDetected,
+        },
         appEnv
       );
       humanPresencePassed = presence.passed;
       verificationNote = presence.note;
+
+      if (isPostVerified && humanPresencePassed === false) {
+        throw badRequest(
+          'Not a human photo. Please upload your own 300×300 px photo.',
+          'VALIDATION_ERROR',
+          { file: 'Not a human photo. Please upload your own 300×300 px photo.' }
+        );
+      }
     }
 
     return withTransactionLock(`documents:application:${applicationId}`, async () => {
@@ -187,19 +215,43 @@ export const serverDocumentService = {
               throw conflict('Please submit your application before uploading documents.');
             }
             if (!isDocumentUploadAllowed(app.status)) {
-              throw conflict('Documents are locked and cannot be modified at this stage.');
+              throw conflict(
+                'Documents are locked after admit card publication and cannot be replaced.'
+              );
+            }
+            const lockedByCard = (
+              await repos.admitCards.find((c) => c.applicationId === applicationId)
+            )[0];
+            if (lockedByCard) {
+              throw conflict(
+                'Documents are locked after admit card publication and cannot be replaced.'
+              );
             }
 
             const appDocs = await repos.documents.find((d) => d.applicationId === applicationId);
             const previousForType = appDocs.find((d) => d.docType === docType);
             oldStorageKey = previousForType?.storageKey;
 
+            const otherDocs = appDocs.filter((d) => d.docType !== docType);
+            const postVerifiedNow = isDocumentPostVerificationStage(app.status);
+            if (
+              postVerifiedNow &&
+              otherDocs.some((d) => d.fileHash && d.fileHash === validated.fileHash)
+            ) {
+              throw badRequest(
+                'Duplicate file detected. Photo and Signature must be different files.',
+                'VALIDATION_ERROR',
+                {
+                  file: 'Duplicate file detected. Photo and Signature must be different files.',
+                }
+              );
+            }
+
             if (previousForType) {
               await repos.documents.remove(previousForType.id);
             }
 
             // Reset any duplicate-hash failure on another slot if the duplicate hash changed
-            const otherDocs = appDocs.filter((d) => d.docType !== docType);
             const normalizedOtherDocs: StoredDocument[] = [];
             for (const other of otherDocs) {
               if (
@@ -232,8 +284,12 @@ export const serverDocumentService = {
               width: validated.width,
               height: validated.height,
               humanPresencePassed,
-              verificationStatus: 'PENDING',
-              verificationNote,
+              verificationStatus: postVerifiedNow ? 'VERIFIED' : 'PENDING',
+              verificationNote: postVerifiedNow
+                ? docType === 'PHOTO'
+                  ? 'Human verification passed (OK). Verified.'
+                  : 'Verified automatically.'
+                : verificationNote,
               uploadedAt: now,
               storageKey,
             };
@@ -252,6 +308,20 @@ export const serverDocumentService = {
               ...app,
               updatedAt: now,
             };
+
+            if (docType === 'PHOTO' && humanPresencePassed === false) {
+              const applicant = await repos.applicants.getById(app.applicantId);
+              if (applicant) {
+                await repos.notifications.insert({
+                  id: `notif_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+                  userId: applicant.userId,
+                  title: 'Photo Verification Alert',
+                  message: `Uploaded photo for ${app.applicationNo} does not appear to be a human. Please upload your own 300×300 px photo.`,
+                  isRead: false,
+                  createdAt: now,
+                });
+              }
+            }
 
             if (app.status === 'DOCUMENTS_REJECTED' && !anyOtherFailed) {
               nextApp = {
@@ -287,7 +357,7 @@ export const serverDocumentService = {
                   id: `notif_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
                   userId: applicant.userId,
                   title: 'Failed Document Replaced',
-                  message: `Your replacement ${rule.label} for ${app.applicationNo} is saved. Run verification again to check eligibility for payment.`,
+                  message: `Your replacement ${rule.label} for ${app.applicationNo} is saved. Submit again to verify.`,
                   isRead: false,
                   createdAt: now,
                 };
@@ -347,8 +417,14 @@ export const serverDocumentService = {
       if (app.applicantId !== actor.applicantId) {
         throw forbidden('Access denied: you cannot remove another applicant document.');
       }
-      if (!isDocumentUploadAllowed(app.status)) {
+      if (!isDocumentRemovalAllowed(app.status)) {
         throw conflict('Documents are locked and cannot be removed.');
+      }
+      const lockedByCard = (
+        await repos.admitCards.find((c) => c.applicationId === app.id)
+      )[0];
+      if (lockedByCard) {
+        throw conflict('Documents are locked after admit card publication and cannot be removed.');
       }
 
       await repos.documents.remove(target.id);
@@ -411,7 +487,7 @@ export const serverDocumentService = {
       const appDocs = await repos.documents.find((d) => d.applicationId === applicationId);
 
       // Idempotent return once verified or in later stage
-      if (!isDocumentUploadAllowed(app.status)) {
+      if (isDocumentPostVerificationStage(app.status) || !isDocumentUploadAllowed(app.status)) {
         return {
           application: app,
           documents: appDocs.map(toPublicDocument),
@@ -458,30 +534,39 @@ export const serverDocumentService = {
         if (doc.sizeBytes <= 0 || doc.sizeBytes > rule.maxSizeBytes) {
           docFailures.push(`${rule.label} exceeds max allowed size (${rule.maxSizeLabel}).`);
         }
-        if (docType === 'PHOTO') {
-          if (
-            rule.minWidth !== undefined &&
-            rule.minHeight !== undefined &&
-            (doc.width === undefined ||
-              doc.height === undefined ||
-              doc.width < rule.minWidth ||
-              doc.height < rule.minHeight)
-          ) {
+        if (
+          rule.exactWidth !== undefined &&
+          rule.exactHeight !== undefined &&
+          (doc.width === undefined ||
+            doc.height === undefined ||
+            doc.width !== rule.exactWidth ||
+            doc.height !== rule.exactHeight)
+        ) {
+          docFailures.push(
+            `${rule.label} dimensions must be exactly ${rule.exactWidth}×${rule.exactHeight} px.`
+          );
+        } else if (
+          rule.minWidth !== undefined &&
+          rule.minHeight !== undefined &&
+          (doc.width === undefined ||
+            doc.height === undefined ||
+            doc.width < rule.minWidth ||
+            doc.height < rule.minHeight)
+        ) {
+          docFailures.push(
+            `${rule.label} dimensions do not meet minimum ${rule.minWidth}×${rule.minHeight} px.`
+          );
+        } else if (
+          doc.width !== undefined &&
+          doc.height !== undefined &&
+          rule.minAspectRatio !== undefined &&
+          rule.maxAspectRatio !== undefined
+        ) {
+          const ratio = doc.width / doc.height;
+          if (ratio < rule.minAspectRatio || ratio > rule.maxAspectRatio) {
             docFailures.push(
-              `Photo dimensions do not meet minimum ${rule.minWidth}×${rule.minHeight} px.`
+              `${rule.label} aspect ratio (${ratio.toFixed(2)}) is outside ${rule.minAspectRatio}–${rule.maxAspectRatio}.`
             );
-          } else if (
-            doc.width !== undefined &&
-            doc.height !== undefined &&
-            rule.minAspectRatio !== undefined &&
-            rule.maxAspectRatio !== undefined
-          ) {
-            const ratio = doc.width / doc.height;
-            if (ratio < rule.minAspectRatio || ratio > rule.maxAspectRatio) {
-              docFailures.push(
-                `Photo aspect ratio (${ratio.toFixed(2)}) is outside ${rule.minAspectRatio}–${rule.maxAspectRatio}.`
-              );
-            }
           }
         }
       }
@@ -491,7 +576,7 @@ export const serverDocumentService = {
       if (photoDoc.humanPresencePassed !== true) {
         failureReasonsByType
           .get('PHOTO')!
-          .push('Human presence check: Failed (simulated) — no human face detected.');
+          .push('No human detected in photo — please upload your own human photo.');
       }
 
       // 4. Duplicate-file hash check across different docTypes
@@ -534,9 +619,7 @@ export const serverDocumentService = {
           ...doc,
           verificationStatus: 'VERIFIED',
           verificationNote:
-            docType === 'PHOTO'
-              ? 'Human presence check: Passed (simulated). Verified.'
-              : 'Verified automatically.',
+            docType === 'PHOTO' ? 'Human verification passed (OK). Verified.' : 'Verified automatically.',
           rejectionReason: undefined,
         };
       });

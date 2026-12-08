@@ -1,3 +1,4 @@
+import { isApiMode } from '../config/dataSource';
 import type {
   AcademicRecord,
   AdmissionCycle,
@@ -18,6 +19,7 @@ import {
   setStorageItem,
   simulatedDelay,
 } from '../data/store';
+import { ApiError, apiRequest } from '../lib/apiClient';
 import { evaluateEligibility } from './eligibilityEngine';
 import {
   assertAdminOrNoApplicantRestriction,
@@ -229,9 +231,9 @@ export function getNextAction(
     case 'DOC_EXCEPTION':
     case 'DOCUMENTS_REJECTED':
       return {
-        label: 'Upload Documents & Photo',
+        label: 'Upload Photo & Signature',
         to: '/applicant/documents',
-        description: 'Upload your passport photo and SSC/HSC transcripts for verification.',
+        description: 'Upload your 300×300 photo and 20×100 signature and submit.',
       };
     case 'DOCUMENTS_VERIFIED':
     case 'PAYMENT_PENDING':
@@ -295,6 +297,14 @@ function buildInitialFormSnapshot(applicant: Applicant): ApplicationFormData {
 
 export const applicationService = {
   async getMyApplication(applicantId: string, cycleId?: string): Promise<Application | null> {
+    if (isApiMode()) {
+      const query = cycleId ? `?cycleId=${encodeURIComponent(cycleId)}` : '';
+      const res = await apiRequest<{ application: Application | null }>(
+        `/api/applicant/application${query}`
+      );
+      return res.application;
+    }
+
     initializeSeedData();
     await simulatedDelay(80);
     assertApplicantOwnership(applicantId);
@@ -310,6 +320,20 @@ export const applicationService = {
   },
 
   async getApplicationById(applicationId: string): Promise<Application | null> {
+    if (isApiMode()) {
+      try {
+        const res = await apiRequest<{ application: Application }>(
+          `/api/applicant/applications/${encodeURIComponent(applicationId)}`
+        );
+        return res.application;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          return null;
+        }
+        throw err;
+      }
+    }
+
     initializeSeedData();
     await simulatedDelay(60);
     assertApplicationOwnership(applicationId);
@@ -330,6 +354,17 @@ export const applicationService = {
     cycleId: string,
     programId: string
   ): Promise<Application> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ application: Application }>(
+        '/api/applicant/application/draft',
+        {
+          method: 'POST',
+          body: JSON.stringify({ cycleId, programId }),
+        }
+      );
+      return res.application;
+    }
+
     initializeSeedData();
     await simulatedDelay(140);
     assertApplicantOwnership(applicantId);
@@ -394,6 +429,17 @@ export const applicationService = {
   },
 
   async changeDraftProgram(applicationId: string, programId: string): Promise<Application> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ application: Application }>(
+        `/api/applicant/application/${encodeURIComponent(applicationId)}/program`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ programId }),
+        }
+      );
+      return res.application;
+    }
+
     initializeSeedData();
     await simulatedDelay(120);
     assertApplicationOwnership(applicationId);
@@ -453,6 +499,17 @@ export const applicationService = {
     applicationId: string,
     formData: ApplicationFormData
   ): Promise<Application> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ application: Application }>(
+        `/api/applicant/application/${encodeURIComponent(applicationId)}/draft`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(formData),
+        }
+      );
+      return res.application;
+    }
+
     initializeSeedData();
     await simulatedDelay(90);
     assertApplicationOwnership(applicationId);
@@ -517,6 +574,17 @@ export const applicationService = {
   },
 
   async submitApplication(applicationId: string): Promise<Application> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ application: Application }>(
+        `/api/applicant/application/${encodeURIComponent(applicationId)}/submit`,
+        {
+          method: 'POST',
+          body: JSON.stringify({}),
+        }
+      );
+      return res.application;
+    }
+
     initializeSeedData();
     await simulatedDelay(180);
     assertApplicationOwnership(applicationId);

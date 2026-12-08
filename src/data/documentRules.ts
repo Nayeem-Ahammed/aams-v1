@@ -9,6 +9,8 @@ export interface DocumentRuleConfig {
   maxSizeBytes: number;
   maxSizeLabel: string;
   maxPreviewBytes: number;
+  exactWidth?: number;
+  exactHeight?: number;
   minWidth?: number;
   minHeight?: number;
   minAspectRatio?: number;
@@ -18,66 +20,66 @@ export interface DocumentRuleConfig {
 
 export const REQUIRED_DOCUMENT_TYPES: readonly DocumentType[] = [
   'PHOTO',
-  'SSC_TRANSCRIPT',
-  'HSC_TRANSCRIPT',
+  'SIGNATURE',
 ] as const;
 
-export const MAX_PREVIEW_BYTES = 250 * 1024;
+export const MAX_PREVIEW_BYTES = 100 * 1024;
 
 export const ADMIN_REJECTION_MIN_REASON_LENGTH = 10;
 
 export const DOCUMENT_RULES: Record<DocumentType, DocumentRuleConfig> = {
   PHOTO: {
     docType: 'PHOTO',
-    label: 'Passport Photograph',
+    label: 'Photo',
     allowedMimeTypes: ['image/jpeg', 'image/png'],
     allowedExtensions: ['.jpg', '.jpeg', '.png'],
     allowedTypesLabel: 'JPEG or PNG',
-    maxSizeBytes: 500 * 1024,
-    maxSizeLabel: '500 KB',
+    maxSizeBytes: 100 * 1024,
+    maxSizeLabel: '100 KB',
     maxPreviewBytes: MAX_PREVIEW_BYTES,
-    minWidth: 300,
-    minHeight: 300,
-    minAspectRatio: 0.7,
-    maxAspectRatio: 1.1,
-    requirementSummary:
-      'JPEG or PNG, max 500 KB, minimum 300×300 px, passport aspect ratio (0.7–1.1)',
+    exactWidth: 300,
+    exactHeight: 300,
+    requirementSummary: '300×300 px, max 100 KB (JPEG/PNG)',
   },
-  SSC_TRANSCRIPT: {
-    docType: 'SSC_TRANSCRIPT',
-    label: 'SSC / Equivalent Transcript',
-    allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
-    allowedExtensions: ['.pdf', '.jpg', '.jpeg', '.png'],
-    allowedTypesLabel: 'PDF, JPEG, or PNG',
-    maxSizeBytes: 2 * 1024 * 1024,
-    maxSizeLabel: '2 MB',
+  SIGNATURE: {
+    docType: 'SIGNATURE',
+    label: 'Signature',
+    allowedMimeTypes: ['image/jpeg', 'image/png'],
+    allowedExtensions: ['.jpg', '.jpeg', '.png'],
+    allowedTypesLabel: 'JPEG or PNG',
+    maxSizeBytes: 100 * 1024,
+    maxSizeLabel: '100 KB',
     maxPreviewBytes: MAX_PREVIEW_BYTES,
-    requirementSummary: 'PDF, JPEG, or PNG, max 2 MB',
-  },
-  HSC_TRANSCRIPT: {
-    docType: 'HSC_TRANSCRIPT',
-    label: 'HSC / Equivalent Transcript',
-    allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
-    allowedExtensions: ['.pdf', '.jpg', '.jpeg', '.png'],
-    allowedTypesLabel: 'PDF, JPEG, or PNG',
-    maxSizeBytes: 2 * 1024 * 1024,
-    maxSizeLabel: '2 MB',
-    maxPreviewBytes: MAX_PREVIEW_BYTES,
-    requirementSummary: 'PDF, JPEG, or PNG, max 2 MB',
+    exactWidth: 20,
+    exactHeight: 100,
+    requirementSummary: '20×100 px, max 100 KB (JPEG/PNG)',
   },
 };
 
-export const EDITABLE_DOCUMENT_STATUSES: ReadonlySet<ApplicationStatus> = new Set([
+export const PRE_VERIFICATION_DOCUMENT_STATUSES: ReadonlySet<ApplicationStatus> = new Set([
   'SUBMITTED',
   'DOC_EXCEPTION',
   'DOCUMENTS_REJECTED',
 ]);
 
-export const LOCKED_DOCUMENT_STATUSES: ReadonlySet<ApplicationStatus> = new Set([
+export const POST_VERIFICATION_REPLACEABLE_STATUSES: ReadonlySet<ApplicationStatus> = new Set([
   'DOCUMENTS_VERIFIED',
   'PAYMENT_PENDING',
   'PAYMENT_FAILED',
   'CONFIRMED',
+]);
+
+export const EDITABLE_DOCUMENT_STATUSES: ReadonlySet<ApplicationStatus> = new Set([
+  'SUBMITTED',
+  'DOC_EXCEPTION',
+  'DOCUMENTS_REJECTED',
+  'DOCUMENTS_VERIFIED',
+  'PAYMENT_PENDING',
+  'PAYMENT_FAILED',
+  'CONFIRMED',
+]);
+
+export const LOCKED_DOCUMENT_STATUSES: ReadonlySet<ApplicationStatus> = new Set([
   'ADMIT_CARD_ISSUED',
   'SEAT_ASSIGNED',
   'RESULT_PUBLISHED',
@@ -89,6 +91,14 @@ export function getDocumentRule(docType: DocumentType): DocumentRuleConfig {
 
 export function isDocumentUploadAllowed(status: ApplicationStatus): boolean {
   return EDITABLE_DOCUMENT_STATUSES.has(status);
+}
+
+export function isDocumentRemovalAllowed(status: ApplicationStatus): boolean {
+  return PRE_VERIFICATION_DOCUMENT_STATUSES.has(status);
+}
+
+export function isDocumentPostVerificationStage(status: ApplicationStatus): boolean {
+  return POST_VERIFICATION_REPLACEABLE_STATUSES.has(status);
 }
 
 export function isDocumentLocked(status: ApplicationStatus): boolean {

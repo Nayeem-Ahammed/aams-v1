@@ -17,7 +17,7 @@ export type ApplicationStatus =
   | 'SEAT_ASSIGNED'
   | 'RESULT_PUBLISHED';
 
-export type DocumentType = 'PHOTO' | 'SSC_TRANSCRIPT' | 'HSC_TRANSCRIPT';
+export type DocumentType = 'PHOTO' | 'SIGNATURE';
 
 export type DocumentVerificationStatus =
   | 'PENDING'

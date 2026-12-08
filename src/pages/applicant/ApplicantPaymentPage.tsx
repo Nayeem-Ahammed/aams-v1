@@ -369,8 +369,8 @@ export function ApplicantPaymentPage() {
             title="Document verification required before payment"
             description={
               isDraft
-                ? 'Your application is still in Draft status. Submit your application and verify your photo and transcripts first.'
-                : 'Your photograph and academic transcripts must pass automated or admin verification before fee payment is unlocked.'
+                ? 'Your application is still in Draft status. Submit your application and verify your photo and signature first.'
+                : 'Your photo and signature must pass verification before fee payment is unlocked.'
             }
             action={
               <Link

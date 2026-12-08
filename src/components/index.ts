@@ -44,3 +44,8 @@ export { Stepper, type StepperStep } from './Stepper';
 export { Table, type TableColumn } from './Table';
 export { ToastProvider, useToast, type ToastInput, type ToastType } from './Toast';
 export { Tabs, type TabItem } from './Tabs';
+export {
+  WindingStatusTracker,
+  type WindingMilestone,
+  type WindingMilestoneStatus,
+} from './WindingStatusTracker';

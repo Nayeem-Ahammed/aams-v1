@@ -368,24 +368,31 @@ export function ApplicantEligibilityPage() {
 
         const resolvedGroup: AcademicGroup =
           verified.hscGroup ?? selectedHscGroup ?? savedRecord?.hscGroup ?? 'SCIENCE';
-        const saved = await academicRecordService.saveMyAcademicRecord(
-          applicant.id,
-          {
-            sscBoard: verified.ssc.board_name,
-            sscRoll: verified.ssc.roll,
-            sscYear: Number(form.sscYear) || 2024,
-            sscGroup: resolvedGroup,
-            sscGpa: verified.ssc.gpa,
-            hscBoard: verified.hsc.board_name,
-            hscRoll: verified.hsc.roll,
-            hscYear: Number(form.hscYear) || 2026,
-            hscGroup: resolvedGroup,
-            hscGpa: verified.hsc.gpa,
-          },
-          cycle?.id
-        );
+        let saved: AcademicRecord | null = null;
+        try {
+          saved = await academicRecordService.saveMyAcademicRecord(
+            applicant.id,
+            {
+              sscBoard: verified.ssc.board_name,
+              sscRoll: verified.ssc.roll,
+              sscYear: Number(form.sscYear) || 2024,
+              sscGroup: resolvedGroup,
+              sscGpa: verified.ssc.gpa,
+              hscBoard: verified.hsc.board_name,
+              hscRoll: verified.hsc.roll,
+              hscYear: Number(form.hscYear) || 2026,
+              hscGroup: resolvedGroup,
+              hscGpa: verified.hsc.gpa,
+            },
+            cycle?.id
+          );
+        } catch {
+          // Local mirror is optional when backend verification succeeds
+        }
         if (!mountedRef.current) return;
-        setSavedRecord(saved);
+        if (saved) {
+          setSavedRecord(saved);
+        }
         setForm(verificationToForm(verified, saved));
         toast.success('SSC & HSC records verified against official dataset.');
 
