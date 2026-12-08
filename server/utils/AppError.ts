@@ -3,12 +3,14 @@ export class AppError extends Error {
   public readonly code: string;
   public readonly isOperational: boolean;
   public readonly fieldErrors?: Record<string, string>;
+  public readonly details?: Record<string, unknown>;
 
   constructor(
     statusCode: number,
     code: string,
     message: string,
-    fieldErrors?: Record<string, string>
+    fieldErrors?: Record<string, string>,
+    details?: Record<string, unknown>
   ) {
     super(message);
     this.name = 'AppError';
@@ -16,6 +18,7 @@ export class AppError extends Error {
     this.code = code;
     this.isOperational = true;
     this.fieldErrors = fieldErrors;
+    this.details = details;
     Object.setPrototypeOf(this, AppError.prototype);
   }
 }
@@ -23,9 +26,10 @@ export class AppError extends Error {
 export function badRequest(
   message: string,
   code = 'BAD_REQUEST',
-  fieldErrors?: Record<string, string>
+  fieldErrors?: Record<string, string>,
+  details?: Record<string, unknown>
 ): AppError {
-  return new AppError(400, code, message, fieldErrors);
+  return new AppError(400, code, message, fieldErrors, details);
 }
 
 export function unauthorized(message = 'Authentication required.', code = 'UNAUTHORIZED'): AppError {

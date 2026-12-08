@@ -40,12 +40,12 @@ import {
   MIN_TIE_RESOLUTION_REASON_LENGTH,
   normalizeResultConfig,
 } from '../../data/resultRules';
-import type { AuditLog, Program, User } from '../../data/types';
+import type { AuditLog, Program, ResultConfig, User } from '../../data/types';
 import { authService } from '../../services/authService';
 import { cycleService } from '../../services/cycleService';
 import { programService } from '../../services/programService';
+import { resultConfigService } from '../../services/resultConfigService';
 import {
-  buildResultsCsv,
   resultService,
   type AdminResultRow,
   type ProgramResultStatus,
@@ -116,6 +116,7 @@ export function AdminResultsPage() {
   const [selectedProgramId, setSelectedProgramId] = useState<string>('');
 
   const [tab, setTab] = useState<'results' | 'merit' | 'ties' | 'corrections'>('results');
+  const [unitResultConfig, setUnitResultConfig] = useState<ResultConfig | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [resStatus, setResStatus] = useState<ProgramResultStatus | null>(null);
@@ -187,23 +188,25 @@ export function AdminResultsPage() {
     [programs, selectedProgramId]
   );
 
-  const normalizedConfig = useMemo(
-    () => (selectedProgram ? normalizeResultConfig(selectedProgram.resultConfig) : null),
-    [selectedProgram]
-  );
+  const normalizedConfig = useMemo(() => {
+    if (unitResultConfig) return normalizeResultConfig(unitResultConfig);
+    return selectedProgram ? normalizeResultConfig(selectedProgram.resultConfig) : null;
+  }, [unitResultConfig, selectedProgram]);
 
   const loadUnitResults = useCallback(async (programId: string) => {
     if (!programId) return;
     setStatusLoading(true);
     setStatusError(null);
     try {
-      const [st, allRows, merit, logs] = await Promise.all([
+      const [configState, st, allRows, merit, logs] = await Promise.all([
+        resultConfigService.getConfig(programId),
         resultService.getResultStatus(programId),
         resultService.listResults(programId),
         resultService.getMeritList(programId),
         resultService.listCorrectionAuditLogs(programId),
       ]);
       if (!mountedRef.current) return;
+      setUnitResultConfig(configState.config);
       setResStatus(st);
       setResultRows(allRows);
       setMeritRows(merit.entries);
@@ -414,6 +417,31 @@ export function AdminResultsPage() {
       toast.error(err instanceof Error ? err.message : 'Correction failed.');
     } finally {
       setCorrecting(false);
+    }
+  };
+
+  const handleExportResultsCsv = async (meritOnly: boolean) => {
+    if (!selectedProgram) return;
+    try {
+      const csv = await resultService.exportResultsCsv(
+        selectedProgram.id,
+        meritOnly
+          ? { meritOnly: true }
+          : {
+              search: search || undefined,
+              passStatus: passFilter,
+              tieOnly,
+            },
+        meritOnly ? meritRows : filteredResults
+      );
+      downloadCsv(
+        meritOnly
+          ? `unit_${selectedProgram.unitCode.toLowerCase()}_merit_list.csv`
+          : `unit_${selectedProgram.unitCode.toLowerCase()}_results.csv`,
+        csv
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to export CSV.');
     }
   };
 
@@ -743,12 +771,7 @@ export function AdminResultsPage() {
                       type="button"
                       variant="secondary"
                       disabled={filteredResults.length === 0}
-                      onClick={() =>
-                        downloadCsv(
-                          `unit_${selectedProgram.unitCode.toLowerCase()}_results.csv`,
-                          buildResultsCsv(filteredResults)
-                        )
-                      }
+                      onClick={() => void handleExportResultsCsv(false)}
                       className="w-full"
                     >
                       <Download className="h-4 w-4" aria-hidden="true" />
@@ -791,12 +814,7 @@ export function AdminResultsPage() {
                         type="button"
                         variant="secondary"
                         disabled={meritRows.length === 0}
-                        onClick={() =>
-                          downloadCsv(
-                            `unit_${selectedProgram.unitCode.toLowerCase()}_merit_list.csv`,
-                            buildResultsCsv(meritRows)
-                          )
-                        }
+                        onClick={() => void handleExportResultsCsv(true)}
                       >
                         <Download className="h-4 w-4" aria-hidden="true" />
                         <span>Export CSV</span>

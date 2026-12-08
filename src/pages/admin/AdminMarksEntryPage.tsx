@@ -22,7 +22,7 @@ import {
   type TableColumn,
 } from '../../components';
 import { normalizeResultConfig } from '../../data/resultRules';
-import type { Program, User } from '../../data/types';
+import type { Program, ResultConfig, User } from '../../data/types';
 import { authService } from '../../services/authService';
 import { cycleService } from '../../services/cycleService';
 import {
@@ -33,6 +33,7 @@ import {
   type MarksImportError,
 } from '../../services/marksService';
 import { programService } from '../../services/programService';
+import { resultConfigService } from '../../services/resultConfigService';
 
 const PAGE_SIZE = 12;
 
@@ -80,6 +81,7 @@ export function AdminMarksEntryPage() {
   const [selectedProgramId, setSelectedProgramId] = useState<string>('');
 
   const [tab, setTab] = useState<'enter' | 'import' | 'missing'>('enter');
+  const [unitResultConfig, setUnitResultConfig] = useState<ResultConfig | null>(null);
   const [summary, setSummary] = useState<MarksEntrySummary | null>(null);
   const [rows, setRows] = useState<MarksEntryRow[]>([]);
   const [rowsLoading, setRowsLoading] = useState(false);
@@ -144,21 +146,23 @@ export function AdminMarksEntryPage() {
     [programs, selectedProgramId]
   );
 
-  const normalizedConfig = useMemo(
-    () => (selectedProgram ? normalizeResultConfig(selectedProgram.resultConfig) : null),
-    [selectedProgram]
-  );
+  const normalizedConfig = useMemo(() => {
+    if (unitResultConfig) return normalizeResultConfig(unitResultConfig);
+    return selectedProgram ? normalizeResultConfig(selectedProgram.resultConfig) : null;
+  }, [unitResultConfig, selectedProgram]);
 
   const loadProgramMarks = useCallback(async (programId: string) => {
     if (!programId) return;
     setRowsLoading(true);
     setRowsError(null);
     try {
-      const [sum, list] = await Promise.all([
+      const [configState, sum, list] = await Promise.all([
+        resultConfigService.getConfig(programId),
         marksService.getEntrySummary(programId),
         marksService.listEntryRows(programId),
       ]);
       if (!mountedRef.current) return;
+      setUnitResultConfig(configState.config);
       setSummary(sum);
       setRows(list);
       const initialDrafts: Record<string, Record<string, string>> = {};

@@ -7,12 +7,15 @@ import type {
   AuditLog,
   Document,
   ExamCenter,
+  ExamMarks,
   ExamRoom,
+  MeritList,
   Notice,
   Notification,
   Payment,
   Program,
   PublicUser,
+  Result,
   SeatPlan,
   User,
 } from '../../src/data/types.ts';
@@ -47,6 +50,9 @@ export interface ServerRepositories {
   admitCards: ICollectionRepository<AdmitCard>;
   seatPlans: ICollectionRepository<SeatPlan>;
   rollCounters: ICollectionRepository<RollCounterRecord>;
+  examMarks: ICollectionRepository<ExamMarks>;
+  results: ICollectionRepository<Result>;
+  meritLists: ICollectionRepository<MeritList>;
   notifications: ICollectionRepository<Notification>;
   auditLogs: ICollectionRepository<AuditLog>;
   cycles: ICollectionRepository<AdmissionCycle>;
@@ -69,6 +75,9 @@ export function createRepositories(store: IDataStore): ServerRepositories {
     admitCards: store.collection<AdmitCard>('admitCards'),
     seatPlans: store.collection<SeatPlan>('seatPlans'),
     rollCounters: store.collection<RollCounterRecord>('rollCounters'),
+    examMarks: store.collection<ExamMarks>('examMarks'),
+    results: store.collection<Result>('results'),
+    meritLists: store.collection<MeritList>('meritLists'),
     notifications: store.collection<Notification>('notifications'),
     auditLogs: store.collection<AuditLog>('auditLogs'),
     cycles: store.collection<AdmissionCycle>('cycles'),

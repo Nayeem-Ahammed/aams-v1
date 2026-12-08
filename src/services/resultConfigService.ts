@@ -1,3 +1,4 @@
+import { isApiMode } from '../config/dataSource';
 import {
   MIN_RESULT_CONFIG_REASON_LENGTH,
   isSectionTieBreaker,
@@ -24,6 +25,7 @@ import type {
   ResultConfig,
   User,
 } from '../data/types';
+import { apiRequest } from '../lib/apiClient';
 import { assertAdminAccess } from './ownership';
 
 export interface ResultConfigValidation {
@@ -230,6 +232,12 @@ export const resultConfigService = {
   },
 
   async getConfig(programId: string): Promise<ProgramResultConfigState> {
+    if (isApiMode()) {
+      return apiRequest<ProgramResultConfigState>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/result-config`
+      );
+    }
+
     initializeSeedData();
     await simulatedDelay(70);
     assertAdminAccess();
@@ -267,6 +275,20 @@ export const resultConfigService = {
     adminUserId: string,
     reason?: string
   ): Promise<Program> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ program: Program }>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/result-config`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            config: rawConfig,
+            ...(reason !== undefined ? { reason } : {}),
+          }),
+        }
+      );
+      return res.program;
+    }
+
     initializeSeedData();
     await simulatedDelay(110);
     assertAdminAccess();
@@ -353,6 +375,17 @@ export const resultConfigService = {
     adminUserId: string,
     reason?: string
   ): Promise<Program> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ program: Program }>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/result-config/reset`,
+        {
+          method: 'POST',
+          body: JSON.stringify(reason !== undefined ? { reason } : {}),
+        }
+      );
+      return res.program;
+    }
+
     initializeSeedData();
     await simulatedDelay(90);
     assertAdminAccess();

@@ -21,6 +21,7 @@ export function errorHandler(
       code: string;
       message: string;
       fieldErrors?: Record<string, string>;
+      details?: Record<string, unknown>;
     } = {
       code: err.code,
       message: err.message,
@@ -30,7 +31,16 @@ export function errorHandler(
       errorPayload.fieldErrors = err.fieldErrors;
     }
 
-    res.status(err.statusCode).json({ error: errorPayload });
+    if (err.details && Object.keys(err.details).length > 0) {
+      errorPayload.details = err.details;
+    }
+
+    const body: Record<string, unknown> = { error: errorPayload };
+    if (err.details && Array.isArray(err.details.errors)) {
+      body.errors = err.details.errors;
+    }
+
+    res.status(err.statusCode).json(body);
     return;
   }
 

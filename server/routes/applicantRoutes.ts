@@ -13,6 +13,7 @@ import { requireRole } from '../middleware/role.ts';
 import { validateBody } from '../middleware/validateRequest.ts';
 import { toPublicUser, type ServerRepositories } from '../repositories/index.ts';
 import { serverAdmitCardService } from '../services/admitCardService.ts';
+import { serverResultService } from '../services/resultService.ts';
 import { serverSeatPlanService } from '../services/seatPlanService.ts';
 import { notFound, unauthorized } from '../utils/AppError.ts';
 
@@ -199,6 +200,20 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
         throw unauthorized('Applicant profile not found.');
       }
       const view = await serverSeatPlanService.getMySeatPlan(repos, applicantId);
+      res.json(view);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/result', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const applicantId = req.user?.applicantId;
+      if (!applicantId) {
+        throw unauthorized('Applicant profile not found.');
+      }
+      const view = await serverResultService.getMyResult(repos, applicantId);
       res.json(view);
     } catch (error) {
       next(error);

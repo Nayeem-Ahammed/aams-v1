@@ -2,18 +2,21 @@ export class ApiError extends Error {
   public readonly status: number;
   public readonly code: string;
   public readonly fieldErrors?: Record<string, string>;
+  public readonly details?: Record<string, unknown>;
 
   constructor(
     status: number,
     code: string,
     message: string,
-    fieldErrors?: Record<string, string>
+    fieldErrors?: Record<string, string>,
+    details?: Record<string, unknown>
   ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.fieldErrors = fieldErrors;
+    this.details = details;
   }
 }
 
@@ -78,12 +81,17 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
         code?: string;
         message?: string;
         fieldErrors?: Record<string, string>;
+        details?: Record<string, unknown>;
       };
+      errors?: unknown[];
     };
     const code = data?.error?.code ?? `HTTP_${res.status}`;
     const message = data?.error?.message ?? `Request failed with status ${res.status}.`;
     const fieldErrors = data?.error?.fieldErrors;
-    return new ApiError(res.status, code, message, fieldErrors);
+    const details =
+      data?.error?.details ??
+      (Array.isArray(data?.errors) ? { errors: data.errors } : undefined);
+    return new ApiError(res.status, code, message, fieldErrors, details);
   } catch {
     return new ApiError(res.status, `HTTP_${res.status}`, `Request failed with status ${res.status}.`);
   }

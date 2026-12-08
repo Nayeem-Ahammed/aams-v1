@@ -1,7 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { ApplicationStatus, DocumentType, PaymentStatus } from '../../src/data/types.ts';
+import type {
+  ApplicationStatus,
+  DocumentType,
+  PaymentStatus,
+  ResultConfig,
+} from '../../src/data/types.ts';
 import type { AdminExceptionFilterStatus } from '../../src/services/adminDocumentService.ts';
+import type { MarksEntryStatus } from '../../src/services/marksService.ts';
 import type { AppEnv } from '../config/env.ts';
 import { createRequireAuth } from '../middleware/auth.ts';
 import { createAdminWriteLimiter } from '../middleware/rateLimit.ts';
@@ -15,6 +21,9 @@ import {
 } from '../services/adminPaymentService.ts';
 import { serverAdmitCardService } from '../services/admitCardService.ts';
 import { serverExamCenterService } from '../services/examCenterService.ts';
+import { serverMarksService } from '../services/marksService.ts';
+import { serverResultConfigService } from '../services/resultConfigService.ts';
+import { serverResultService } from '../services/resultService.ts';
 import { serverSeatPlanService } from '../services/seatPlanService.ts';
 
 function normalizeStatusFilter(raw?: string): AdminExceptionFilterStatus {
@@ -140,6 +149,91 @@ const emptyBodySchema = z.object({}).strict().optional().default({});
 
 const unpublishReasonSchema = z
   .object({
+    reason: z.string(),
+  })
+  .strict();
+
+const resultConfigPayloadSchema = z.object({
+  marksDistribution: z.object({
+    sections: z.array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string(),
+        maxMarks: z.number(),
+      })
+    ),
+    totalMaxMarks: z.number().optional(),
+  }),
+  passMark: z.number(),
+  enableGpaScale: z.boolean(),
+  gradingScale: z.array(
+    z.object({
+      minMarks: z.number(),
+      maxMarks: z.number(),
+      grade: z.string(),
+      gpa: z.number(),
+    })
+  ),
+  tieBreakers: z.array(z.string()),
+  unresolvedTiePolicy: z.string().optional(),
+});
+
+const saveResultConfigSchema = z.union([
+  z
+    .object({
+      config: resultConfigPayloadSchema,
+      reason: z.string().optional(),
+    })
+    .strict(),
+  resultConfigPayloadSchema.extend({
+    reason: z.string().optional(),
+  }),
+]);
+
+const resetResultConfigSchema = z
+  .object({
+    reason: z.string().optional(),
+  })
+  .strict()
+  .optional()
+  .default({});
+
+const saveMarksSchema = z
+  .object({
+    sectionMarks: z.record(z.string(), z.unknown()).optional(),
+    sectionScores: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict()
+  .refine(
+    (data) => data.sectionMarks !== undefined || data.sectionScores !== undefined,
+    { message: 'sectionMarks is required.' }
+  );
+
+const importMarksSchema = z
+  .object({
+    rows: z.array(
+      z.object({
+        rowNumber: z.number().optional(),
+        rollNumber: z.string(),
+        isAbsent: z.boolean().optional(),
+        sectionMarks: z.record(z.string(), z.unknown()).optional().default({}),
+      })
+    ),
+  })
+  .strict();
+
+const resolveTieSchema = z
+  .object({
+    groupId: z.string().min(1, 'Tie group ID is required.'),
+    orderedApplicationIds: z.array(z.string()),
+    reason: z.string(),
+  })
+  .strict();
+
+const correctMarksSchema = z
+  .object({
+    rollNumber: z.string().min(1, 'Roll number is required.'),
+    sectionScores: z.record(z.string(), z.unknown()),
     reason: z.string(),
   })
   .strict();
@@ -647,6 +741,381 @@ export function createAdminRouter(repos: ServerRepositories, appEnv: AppEnv): Ro
       next(error);
     }
   });
+
+  // Step B8: Result Settings, Marks Entry & Bulk Import, Calculation, Ties, Publish & Corrections
+  router.get('/programs/:programId/result-config', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const state = await serverResultConfigService.getConfig(
+        repos,
+        String(req.params.programId)
+      );
+      res.json(state);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.put(
+    '/programs/:programId/result-config',
+    validateBody(saveResultConfigSchema),
+    async (req, res, next) => {
+      try {
+        const body = req.body as z.infer<typeof saveResultConfigSchema>;
+        const rawConfig = ('config' in body ? body.config : body) as ResultConfig;
+        const result = await serverResultConfigService.saveConfig(
+          repos,
+          String(req.params.programId),
+          rawConfig,
+          req.user!.id,
+          body.reason
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/programs/:programId/result-config/reset',
+    validateBody(resetResultConfigSchema),
+    async (req, res, next) => {
+      try {
+        const body = req.body as z.infer<typeof resetResultConfigSchema>;
+        const result = await serverResultConfigService.resetToDefaults(
+          repos,
+          String(req.params.programId),
+          req.user!.id,
+          body.reason
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.get('/programs/:programId/marks/summary', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const summary = await serverMarksService.getEntrySummary(
+        repos,
+        String(req.params.programId)
+      );
+      res.json(summary);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/programs/:programId/marks', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const rawPage = Number.parseInt(String(req.query.page ?? '1'), 10);
+      const rawLimit = Number.parseInt(String(req.query.limit ?? '50'), 10);
+      const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, rawLimit) : 50;
+
+      const rawStatus =
+        typeof req.query.status === 'string'
+          ? req.query.status.trim().toUpperCase()
+          : 'ALL';
+      const status: 'ALL' | MarksEntryStatus =
+        rawStatus === 'ENTERED' || rawStatus === 'ABSENT' || rawStatus === 'MISSING'
+          ? rawStatus
+          : 'ALL';
+
+      const result = await serverMarksService.listEntryRows(
+        repos,
+        String(req.params.programId),
+        {
+          search: typeof req.query.search === 'string' ? req.query.search : undefined,
+          status,
+          page,
+          limit,
+        }
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Register /marks/import BEFORE /marks/:rollNumber
+  router.post(
+    '/programs/:programId/marks/import',
+    validateBody(importMarksSchema),
+    async (req, res, next) => {
+      try {
+        const body = req.body as z.infer<typeof importMarksSchema>;
+        const result = await serverMarksService.importMarks(
+          repos,
+          String(req.params.programId),
+          body.rows.map((r) => ({
+            rowNumber: r.rowNumber,
+            rollNumber: r.rollNumber,
+            isAbsent: r.isAbsent,
+            sectionMarks: r.sectionMarks ?? {},
+          })),
+          req.user!.id
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.put(
+    '/programs/:programId/marks/:rollNumber',
+    validateBody(saveMarksSchema),
+    async (req, res, next) => {
+      try {
+        const body = req.body as z.infer<typeof saveMarksSchema>;
+        const marks = await serverMarksService.saveMarks(
+          repos,
+          String(req.params.programId),
+          String(req.params.rollNumber),
+          body.sectionMarks ?? body.sectionScores ?? {},
+          req.user!.id
+        );
+        res.json({ marks });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/programs/:programId/marks/:rollNumber/absent',
+    validateBody(emptyBodySchema),
+    async (req, res, next) => {
+      try {
+        const marks = await serverMarksService.markAbsent(
+          repos,
+          String(req.params.programId),
+          String(req.params.rollNumber),
+          req.user!.id
+        );
+        res.json({ marks });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.get('/programs/:programId/results/status', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const status = await serverResultService.getResultStatus(
+        repos,
+        String(req.params.programId)
+      );
+      res.json(status);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/programs/:programId/results/merit-list', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const merit = await serverResultService.getMeritList(
+        repos,
+        String(req.params.programId)
+      );
+      res.json(merit);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/programs/:programId/results/audit-logs', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const logs = await serverResultService.listCorrectionAuditLogs(
+        repos,
+        String(req.params.programId)
+      );
+      res.json({ logs });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/programs/:programId/results/export.csv', async (req, res, next) => {
+    try {
+      const programId = String(req.params.programId);
+      const rawPass =
+        typeof req.query.passStatus === 'string'
+          ? req.query.passStatus.trim().toUpperCase()
+          : 'ALL';
+      const passStatus =
+        rawPass === 'PASS' || rawPass === 'FAIL' || rawPass === 'ABSENT'
+          ? rawPass
+          : 'ALL';
+      const tieOnly =
+        req.query.tieOnly === 'true' ||
+        req.query.tieOnly === '1' ||
+        req.query.tie === 'true' ||
+        req.query.tie === '1';
+      const meritOnly = req.query.meritOnly === 'true' || req.query.meritOnly === '1';
+
+      const csv = await serverResultService.exportResultsCsv(repos, programId, {
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        passStatus,
+        tieOnly,
+        meritOnly,
+      });
+      const fileDate = new Date().toISOString().slice(0, 10);
+
+      res.set('Content-Type', 'text/csv; charset=utf-8');
+      res.set(
+        'Content-Disposition',
+        `attachment; filename="aams-results-${programId}-${fileDate}.csv"`
+      );
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.set('Cache-Control', 'private, no-store');
+      res.send(csv);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/programs/:programId/results', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const rawPage = Number.parseInt(String(req.query.page ?? '1'), 10);
+      const rawLimit = Number.parseInt(String(req.query.limit ?? '50'), 10);
+      const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, rawLimit) : 50;
+
+      const rawPass =
+        typeof req.query.passStatus === 'string'
+          ? req.query.passStatus.trim().toUpperCase()
+          : 'ALL';
+      const passStatus =
+        rawPass === 'PASS' || rawPass === 'FAIL' || rawPass === 'ABSENT'
+          ? rawPass
+          : 'ALL';
+      const tieOnly =
+        req.query.tieOnly === 'true' ||
+        req.query.tieOnly === '1' ||
+        req.query.tie === 'true' ||
+        req.query.tie === '1';
+
+      const result = await serverResultService.listResults(
+        repos,
+        String(req.params.programId),
+        {
+          search: typeof req.query.search === 'string' ? req.query.search : undefined,
+          passStatus,
+          tieOnly,
+          page,
+          limit,
+        }
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    '/programs/:programId/results/calculate',
+    validateBody(emptyBodySchema),
+    async (req, res, next) => {
+      try {
+        const result = await serverResultService.calculateResults(
+          repos,
+          String(req.params.programId),
+          req.user!.id
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/programs/:programId/results/resolve-tie',
+    validateBody(resolveTieSchema),
+    async (req, res, next) => {
+      try {
+        const body = req.body as z.infer<typeof resolveTieSchema>;
+        await serverResultService.resolveTie(
+          repos,
+          String(req.params.programId),
+          body.groupId,
+          body.orderedApplicationIds,
+          body.reason,
+          req.user!.id
+        );
+        res.json({ resolved: true });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/programs/:programId/results/publish',
+    validateBody(emptyBodySchema),
+    async (req, res, next) => {
+      try {
+        const result = await serverResultService.publishResults(
+          repos,
+          String(req.params.programId),
+          req.user!.id
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/programs/:programId/results/unpublish',
+    validateBody(unpublishReasonSchema),
+    async (req, res, next) => {
+      try {
+        const body = req.body as z.infer<typeof unpublishReasonSchema>;
+        const result = await serverResultService.unpublishResults(
+          repos,
+          String(req.params.programId),
+          req.user!.id,
+          body.reason
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/programs/:programId/results/correct',
+    validateBody(correctMarksSchema),
+    async (req, res, next) => {
+      try {
+        const body = req.body as z.infer<typeof correctMarksSchema>;
+        const result = await serverResultService.correctMarks(
+          repos,
+          String(req.params.programId),
+          body.rollNumber,
+          body.sectionScores,
+          body.reason,
+          req.user!.id
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   return router;
 }

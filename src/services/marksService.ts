@@ -1,3 +1,4 @@
+import { isApiMode } from '../config/dataSource';
 import { normalizeResultConfig } from '../data/resultRules';
 import {
   AAMS_STORAGE_KEYS,
@@ -19,6 +20,7 @@ import type {
   Result,
   User,
 } from '../data/types';
+import { ApiError, apiRequest } from '../lib/apiClient';
 import { assertAdminAccess } from './ownership';
 
 export type MarksEntryStatus = 'ENTERED' | 'ABSENT' | 'MISSING';
@@ -156,6 +158,34 @@ export const marksService = {
     programId: string,
     filters: MarksEntryFilters = {}
   ): Promise<MarksEntryRow[]> {
+    if (isApiMode()) {
+      const allRows: MarksEntryRow[] = [];
+      let page = 1;
+      let total = 0;
+
+      do {
+        const params = new URLSearchParams();
+        if (filters.search) params.set('search', filters.search);
+        if (filters.status && filters.status !== 'ALL') params.set('status', filters.status);
+        params.set('page', String(page));
+        params.set('limit', '100');
+
+        const res = await apiRequest<{
+          rows: MarksEntryRow[];
+          total: number;
+          page: number;
+          limit: number;
+        }>(`/api/admin/programs/${encodeURIComponent(programId)}/marks?${params.toString()}`);
+
+        allRows.push(...res.rows);
+        total = res.total;
+        page += 1;
+        if (res.rows.length === 0) break;
+      } while (allRows.length < total);
+
+      return allRows;
+    }
+
     initializeSeedData();
     await simulatedDelay(70);
     assertAdminAccess();
@@ -231,6 +261,12 @@ export const marksService = {
   },
 
   async getEntrySummary(programId: string): Promise<MarksEntrySummary> {
+    if (isApiMode()) {
+      return apiRequest<MarksEntrySummary>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/marks/summary`
+      );
+    }
+
     initializeSeedData();
     await simulatedDelay(50);
     assertAdminAccess();
@@ -278,6 +314,17 @@ export const marksService = {
     sectionMarks: Record<string, unknown>,
     adminUserId: string
   ): Promise<ExamMarks> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ marks: ExamMarks }>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/marks/${encodeURIComponent(rollNumber.trim())}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ sectionMarks }),
+        }
+      );
+      return res.marks;
+    }
+
     initializeSeedData();
     await simulatedDelay(80);
     assertAdminAccess();
@@ -371,6 +418,17 @@ export const marksService = {
     rollNumber: string,
     adminUserId: string
   ): Promise<ExamMarks> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ marks: ExamMarks }>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/marks/${encodeURIComponent(rollNumber.trim())}/absent`,
+        {
+          method: 'POST',
+          body: JSON.stringify({}),
+        }
+      );
+      return res.marks;
+    }
+
     initializeSeedData();
     await simulatedDelay(80);
     assertAdminAccess();
@@ -451,6 +509,31 @@ export const marksService = {
     rows: BulkMarksImportRow[],
     adminUserId: string
   ): Promise<BulkMarksImportResult> {
+    if (isApiMode()) {
+      try {
+        return await apiRequest<BulkMarksImportResult>(
+          `/api/admin/programs/${encodeURIComponent(programId)}/marks/import`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ rows }),
+          }
+        );
+      } catch (err) {
+        if (
+          err instanceof ApiError &&
+          err.status === 400 &&
+          Array.isArray(err.details?.errors)
+        ) {
+          return {
+            success: false,
+            importedCount: 0,
+            errors: err.details.errors as MarksImportError[],
+          };
+        }
+        throw err;
+      }
+    }
+
     initializeSeedData();
     await simulatedDelay(120);
     assertAdminAccess();

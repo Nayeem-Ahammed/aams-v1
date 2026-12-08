@@ -1,9 +1,10 @@
 export type DataSourceMode = 'local' | 'api';
 
-// Step B7: Auth, session, applicant profile, notifications, public reference reads
+// Step B8: Auth, session, applicant profile, notifications, public reference reads
 // (cycles, programs, notices), document handling/exceptions, payments/admin payments,
-// exam centers/rooms, admit cards, and seat plans use the API when VITE_DATA_SOURCE="api".
-// Other services (applications, results, reports) stay on localStorage until later steps.
+// exam centers/rooms, admit cards, seat plans, result settings, marks, and results
+// use the API when VITE_DATA_SOURCE="api".
+// Other services (applications, admin dashboard/reports/cycles CRUD) stay on localStorage until B9.
 export const DATA_SOURCE: DataSourceMode =
   import.meta.env.VITE_DATA_SOURCE === 'api' ? 'api' : 'local';
 

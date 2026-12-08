@@ -1,3 +1,4 @@
+import { isApiMode } from '../config/dataSource';
 import {
   MIN_MARKS_CORRECTION_REASON_LENGTH,
   MIN_RESULT_UNPUBLISH_REASON_LENGTH,
@@ -26,10 +27,12 @@ import type {
   MeritList,
   Notification,
   Program,
+  PublicProgram,
   ResolvedTieGroupDecision,
   Result,
   User,
 } from '../data/types';
+import { apiRequest } from '../lib/apiClient';
 import { assertAdminAccess, assertApplicantOwnership } from './ownership';
 import { calculateResults, type TieGroupSummary } from './resultCalculator';
 
@@ -103,7 +106,7 @@ export interface ResultListFilters {
 export interface ApplicantResultView {
   state: 'LOCKED' | 'NOT_PUBLISHED' | 'PUBLISHED';
   application: Application | null;
-  program: Program | null;
+  program: (PublicProgram & Partial<Pick<Program, 'resultConfig'>>) | null;
   admitCard: AdmitCard | null;
   examDate: string | null;
   result: {
@@ -385,6 +388,12 @@ function evaluateProgramStatus(program: Program): ProgramResultStatus {
 
 export const resultService = {
   async getResultStatus(programId: string): Promise<ProgramResultStatus> {
+    if (isApiMode()) {
+      return apiRequest<ProgramResultStatus>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/results/status`
+      );
+    }
+
     initializeSeedData();
     await simulatedDelay(60);
     assertAdminAccess();
@@ -407,6 +416,18 @@ export const resultService = {
     rankedPassCount: number;
     unresolvedTieCount: number;
   }> {
+    if (isApiMode()) {
+      return apiRequest<{
+        programId: string;
+        resultsCount: number;
+        rankedPassCount: number;
+        unresolvedTieCount: number;
+      }>(`/api/admin/programs/${encodeURIComponent(programId)}/results/calculate`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+    }
+
     initializeSeedData();
     await simulatedDelay(120);
     assertAdminAccess();
@@ -579,6 +600,37 @@ export const resultService = {
     programId: string,
     filters: ResultListFilters = {}
   ): Promise<AdminResultRow[]> {
+    if (isApiMode()) {
+      const allRows: AdminResultRow[] = [];
+      let page = 1;
+      let total = 0;
+
+      do {
+        const params = new URLSearchParams();
+        if (filters.search) params.set('search', filters.search);
+        if (filters.passStatus && filters.passStatus !== 'ALL') {
+          params.set('passStatus', filters.passStatus);
+        }
+        if (filters.tieOnly) params.set('tieOnly', 'true');
+        params.set('page', String(page));
+        params.set('limit', '100');
+
+        const res = await apiRequest<{
+          results?: AdminResultRow[];
+          rows?: AdminResultRow[];
+          total: number;
+        }>(`/api/admin/programs/${encodeURIComponent(programId)}/results?${params.toString()}`);
+
+        const chunk = res.rows ?? res.results ?? [];
+        allRows.push(...chunk);
+        total = res.total;
+        page += 1;
+        if (chunk.length === 0) break;
+      } while (allRows.length < total);
+
+      return allRows;
+    }
+
     initializeSeedData();
     await simulatedDelay(70);
     assertAdminAccess();
@@ -665,6 +717,13 @@ export const resultService = {
     meritList: MeritList | null;
     entries: AdminResultRow[];
   }> {
+    if (isApiMode()) {
+      return apiRequest<{
+        meritList: MeritList | null;
+        entries: AdminResultRow[];
+      }>(`/api/admin/programs/${encodeURIComponent(programId)}/results/merit-list`);
+    }
+
     initializeSeedData();
     await simulatedDelay(60);
     assertAdminAccess();
@@ -685,6 +744,17 @@ export const resultService = {
     reason: string,
     adminUserId: string
   ): Promise<void> {
+    if (isApiMode()) {
+      await apiRequest<{ resolved: boolean }>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/results/resolve-tie`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ groupId, orderedApplicationIds, reason }),
+        }
+      );
+      return;
+    }
+
     initializeSeedData();
     await simulatedDelay(110);
     assertAdminAccess();
@@ -851,6 +921,16 @@ export const resultService = {
     programId: string,
     adminUserId: string
   ): Promise<{ programId: string; publishedCount: number }> {
+    if (isApiMode()) {
+      return apiRequest<{ programId: string; publishedCount: number }>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/results/publish`,
+        {
+          method: 'POST',
+          body: JSON.stringify({}),
+        }
+      );
+    }
+
     initializeSeedData();
     await simulatedDelay(120);
     assertAdminAccess();
@@ -951,6 +1031,16 @@ export const resultService = {
     adminUserId: string,
     reason: string
   ): Promise<{ programId: string; unpublishedCount: number }> {
+    if (isApiMode()) {
+      return apiRequest<{ programId: string; unpublishedCount: number }>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/results/unpublish`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        }
+      );
+    }
+
     initializeSeedData();
     await simulatedDelay(120);
     assertAdminAccess();
@@ -1041,6 +1131,21 @@ export const resultService = {
     affectedApplicantsCount: number;
     unresolvedTieCount: number;
   }> {
+    if (isApiMode()) {
+      return apiRequest<{
+        correctedRoll: string;
+        affectedApplicantsCount: number;
+        unresolvedTieCount: number;
+      }>(`/api/admin/programs/${encodeURIComponent(programId)}/results/correct`, {
+        method: 'POST',
+        body: JSON.stringify({
+          rollNumber,
+          sectionScores: sectionScoresInput,
+          reason,
+        }),
+      });
+    }
+
     initializeSeedData();
     await simulatedDelay(120);
     assertAdminAccess();
@@ -1308,6 +1413,13 @@ export const resultService = {
   },
 
   async listCorrectionAuditLogs(programId: string): Promise<AuditLog[]> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ logs: AuditLog[] }>(
+        `/api/admin/programs/${encodeURIComponent(programId)}/results/audit-logs`
+      );
+      return res.logs;
+    }
+
     initializeSeedData();
     await simulatedDelay(50);
     assertAdminAccess();
@@ -1320,7 +1432,46 @@ export const resultService = {
     );
   },
 
+  async exportResultsCsv(
+    programId: string,
+    filters: ResultListFilters & { meritOnly?: boolean } = {},
+    localRowsFallback?: AdminResultRow[]
+  ): Promise<string> {
+    if (isApiMode()) {
+      const params = new URLSearchParams();
+      if (filters.search) params.set('search', filters.search);
+      if (filters.passStatus && filters.passStatus !== 'ALL') {
+        params.set('passStatus', filters.passStatus);
+      }
+      if (filters.tieOnly) params.set('tieOnly', 'true');
+      if (filters.meritOnly) params.set('meritOnly', 'true');
+      const qs = params.toString();
+      const res = await fetch(
+        `/api/admin/programs/${encodeURIComponent(programId)}/results/export.csv${
+          qs ? `?${qs}` : ''
+        }`,
+        { credentials: 'include' }
+      );
+      if (!res.ok) {
+        throw new Error('Unable to export results CSV.');
+      }
+      return res.text();
+    }
+
+    if (localRowsFallback) {
+      return buildResultsCsv(localRowsFallback);
+    }
+    const rows = filters.meritOnly
+      ? (await this.getMeritList(programId)).entries
+      : await this.listResults(programId, filters);
+    return buildResultsCsv(rows);
+  },
+
   async getMyResult(applicantId: string): Promise<ApplicantResultView> {
+    if (isApiMode()) {
+      return apiRequest<ApplicantResultView>('/api/applicant/result');
+    }
+
     initializeSeedData();
     await simulatedDelay(70);
     assertApplicantOwnership(applicantId);
