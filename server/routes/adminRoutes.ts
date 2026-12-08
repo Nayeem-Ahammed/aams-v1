@@ -1,7 +1,9 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import type {
   ApplicationStatus,
+  BoardStudentRecord,
   DocumentType,
   PaymentStatus,
   ResultConfig,
@@ -1116,6 +1118,135 @@ export function createAdminRouter(repos: ServerRepositories, appEnv: AppEnv): Ro
       }
     }
   );
+
+  router.get('/board-records', async (_req, res, next) => {
+    try {
+      const records = await repos.boardRecords.list();
+      res.json({ records });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/board-records', async (req, res, next) => {
+    try {
+      const bodySchema = z.object({
+        mode: z.enum(['merge', 'replace']),
+        records: z
+          .array(
+            z.object({
+              studentName: z.string().optional(),
+              sscBoard: z.string().trim().min(1),
+              sscRoll: z.string().trim().min(1),
+              sscYear: z.number().int(),
+              sscGroup: z.enum(['SCIENCE', 'HUMANITIES', 'BUSINESS']),
+              sscGpa: z.number().min(0).max(5),
+              hscBoard: z.string().trim().min(1),
+              hscRoll: z.string().trim().min(1),
+              hscYear: z.number().int(),
+              hscGroup: z.enum(['SCIENCE', 'HUMANITIES', 'BUSINESS']),
+              hscGpa: z.number().min(0).max(5),
+            })
+          )
+          .min(1),
+      });
+
+      const parsed = bodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: parsed.error.issues[0]?.message ?? 'Invalid board records payload.',
+          },
+        });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const { mode, records } = parsed.data;
+
+      const keyOf = (r: Pick<BoardStudentRecord, 'sscBoard' | 'sscRoll' | 'hscBoard' | 'hscRoll'>) =>
+        [
+          r.sscBoard.trim().toLowerCase(),
+          r.sscRoll.trim().toLowerCase(),
+          r.hscBoard.trim().toLowerCase(),
+          r.hscRoll.trim().toLowerCase(),
+        ].join('|');
+
+      const summary = await repos.store.withSnapshotRollback(['boardRecords'], async () => {
+        const existing = await repos.boardRecords.list();
+
+        if (mode === 'replace') {
+          for (const item of existing) {
+            await repos.boardRecords.remove(item.id);
+          }
+          for (const input of records) {
+            await repos.boardRecords.insert({
+              id: `brd_${crypto.randomUUID()}`,
+              ...input,
+              uploadedAt: now,
+            });
+          }
+          return {
+            totalCount: records.length,
+            addedCount: records.length,
+            updatedCount: 0,
+          };
+        }
+
+        const byKey = new Map<string, BoardStudentRecord>();
+        existing.forEach((item) => byKey.set(keyOf(item), item));
+
+        let addedCount = 0;
+        let updatedCount = 0;
+
+        for (const input of records) {
+          const key = keyOf(input);
+          const prev = byKey.get(key);
+          if (prev) {
+            updatedCount += 1;
+            const updated = await repos.boardRecords.update(prev.id, {
+              ...input,
+              uploadedAt: now,
+            });
+            byKey.set(key, updated);
+          } else {
+            addedCount += 1;
+            const inserted = await repos.boardRecords.insert({
+              id: `brd_${crypto.randomUUID()}`,
+              ...input,
+              uploadedAt: now,
+            });
+            byKey.set(key, inserted);
+          }
+        }
+
+        return {
+          totalCount: byKey.size,
+          addedCount,
+          updatedCount,
+        };
+      });
+
+      res.json(summary);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.delete('/board-records', async (_req, res, next) => {
+    try {
+      await repos.store.withSnapshotRollback(['boardRecords'], async () => {
+        const existing = await repos.boardRecords.list();
+        for (const item of existing) {
+          await repos.boardRecords.remove(item.id);
+        }
+      });
+      res.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   return router;
 }

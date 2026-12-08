@@ -5,6 +5,7 @@ import type {
   Applicant,
   Application,
   AuditLog,
+  BoardStudentRecord,
   Document,
   ExamCenter,
   ExamMarks,
@@ -43,6 +44,7 @@ export interface ServerRepositories {
   users: ICollectionRepository<User>;
   applicants: ICollectionRepository<Applicant>;
   academicRecords: ICollectionRepository<AcademicRecord>;
+  boardRecords: ICollectionRepository<BoardStudentRecord>;
   applications: ICollectionRepository<Application>;
   documents: ICollectionRepository<StoredDocument>;
   payments: ICollectionRepository<Payment>;
@@ -68,6 +70,7 @@ export function createRepositories(store: IDataStore): ServerRepositories {
     users: store.collection<User>('users'),
     applicants: store.collection<Applicant>('applicants'),
     academicRecords: store.collection<AcademicRecord>('academicRecords'),
+    boardRecords: store.collection<BoardStudentRecord>('boardRecords'),
     applications: store.collection<Application>('applications'),
     documents: store.collection<StoredDocument>('documents'),
     payments: store.collection<Payment>('payments'),

@@ -6,7 +6,9 @@ export type DataSourceMode = 'local' | 'api';
 // use the API when VITE_DATA_SOURCE="api".
 // Other services (applications, admin dashboard/reports/cycles CRUD) stay on localStorage until B9.
 export const DATA_SOURCE: DataSourceMode =
-  import.meta.env.VITE_DATA_SOURCE === 'api' ? 'api' : 'local';
+  (import.meta as { env?: { VITE_DATA_SOURCE?: string } }).env?.VITE_DATA_SOURCE === 'api'
+    ? 'api'
+    : 'local';
 
 export function isApiMode(): boolean {
   return DATA_SOURCE === 'api';

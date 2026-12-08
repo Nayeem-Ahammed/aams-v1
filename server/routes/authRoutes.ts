@@ -17,6 +17,7 @@ import {
   setAuthCookies,
   signAuthJwt,
 } from '../middleware/auth.ts';
+import { createSignedCsrfToken, verifySignedCsrfToken } from '../middleware/csrf.ts';
 import { createAuthRateLimiters } from '../middleware/rateLimit.ts';
 import { validateBody } from '../middleware/validateRequest.ts';
 import { toPublicUser, type ServerRepositories } from '../repositories/index.ts';
@@ -61,10 +62,11 @@ export function createAuthRouter(repos: ServerRepositories, appEnv: AppEnv): Rou
   const { loginLimiter, registerLimiter } = createAuthRateLimiters();
 
   router.get('/csrf', (req, res) => {
+    const cookieVal = req.cookies?.aams_csrf;
     const existing =
-      typeof req.cookies?.aams_csrf === 'string' && req.cookies.aams_csrf.length >= 16
-        ? req.cookies.aams_csrf
-        : crypto.randomBytes(16).toString('hex');
+      typeof cookieVal === 'string' && verifySignedCsrfToken(cookieVal, appEnv.JWT_SECRET)
+        ? cookieVal
+        : createSignedCsrfToken(appEnv.JWT_SECRET);
 
     res.cookie('aams_csrf', existing, getCsrfCookieOptions(req, appEnv));
     res.json({ csrfToken: existing });
@@ -122,10 +124,11 @@ export function createAuthRouter(repos: ServerRepositories, appEnv: AppEnv): Rou
         });
 
         const jwtToken = signAuthJwt(created.user, appEnv);
+        const cookieVal = req.cookies?.aams_csrf;
         const csrfToken =
-          typeof req.cookies?.aams_csrf === 'string' && req.cookies.aams_csrf.length >= 16
-            ? req.cookies.aams_csrf
-            : crypto.randomBytes(16).toString('hex');
+          typeof cookieVal === 'string' && verifySignedCsrfToken(cookieVal, appEnv.JWT_SECRET)
+            ? cookieVal
+            : createSignedCsrfToken(appEnv.JWT_SECRET);
 
         setAuthCookies(res, req, appEnv, jwtToken, csrfToken);
 
@@ -177,10 +180,11 @@ export function createAuthRouter(repos: ServerRepositories, appEnv: AppEnv): Rou
         }
 
         const jwtToken = signAuthJwt(user, appEnv);
+        const cookieVal = req.cookies?.aams_csrf;
         const csrfToken =
-          typeof req.cookies?.aams_csrf === 'string' && req.cookies.aams_csrf.length >= 16
-            ? req.cookies.aams_csrf
-            : crypto.randomBytes(16).toString('hex');
+          typeof cookieVal === 'string' && verifySignedCsrfToken(cookieVal, appEnv.JWT_SECRET)
+            ? cookieVal
+            : createSignedCsrfToken(appEnv.JWT_SECRET);
 
         setAuthCookies(res, req, appEnv, jwtToken, csrfToken);
 

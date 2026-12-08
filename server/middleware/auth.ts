@@ -24,9 +24,19 @@ declare global {
 export function isHttpsRequest(req: Request): boolean {
   const forwardedProto = req.headers['x-forwarded-proto'];
   if (typeof forwardedProto === 'string') {
-    return forwardedProto.split(',')[0].trim() === 'https';
+    const firstProto = forwardedProto.split(',')[0].trim().toLowerCase();
+    if (firstProto === 'https') {
+      return true;
+    }
   }
-  return req.secure;
+  if (req.secure) {
+    return true;
+  }
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && origin.trim().toLowerCase().startsWith('https://')) {
+    return true;
+  }
+  return false;
 }
 
 export function parseDurationToMs(expiresIn: string): number {
@@ -65,6 +75,7 @@ export function getAuthCookieOptions(
     path: '/',
     sameSite: isHttps ? 'none' : 'lax',
     secure: isHttps,
+    ...(isHttps ? { partitioned: true } : {}),
     maxAge: parseDurationToMs(appEnv.JWT_EXPIRES_IN),
   };
 }
@@ -76,6 +87,7 @@ export function getCsrfCookieOptions(req: Request, appEnv: AppEnv): CookieOption
     path: '/',
     sameSite: isHttps ? 'none' : 'lax',
     secure: isHttps,
+    ...(isHttps ? { partitioned: true } : {}),
     maxAge: parseDurationToMs(appEnv.JWT_EXPIRES_IN),
   };
 }
@@ -98,6 +110,7 @@ export function clearAuthCookie(res: Response, req: Request): void {
     path: '/',
     sameSite: isHttps ? 'none' : 'lax',
     secure: isHttps,
+    ...(isHttps ? { partitioned: true } : {}),
   });
 }
 

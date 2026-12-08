@@ -370,7 +370,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       );
 
       await assertRejects(
-        () => authService.login('admin@portal.edu', 'admin123', 'APPLICANT'),
+        () => authService.login('admin@aams.test', 'admin', 'APPLICANT'),
         'Invalid email or password',
         'Admin logging into APPLICANT login must be rejected'
       );
@@ -1088,7 +1088,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await applicationService.submitApplication(app2.id);
       await authService.logout();
 
-      await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const summary = await adminDashboardService.getSummary(cycle.id);
 
       assertEqual(summary.totalApplications, 2, 'Total applications should equal 2');
@@ -1454,7 +1454,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.runAutomatedVerification(two.application.id);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const summaryBefore = await adminDashboardService.getSummary(one.cycle.id);
       assertEqual(summaryBefore.pendingDocumentExceptions, 2, 'Dashboard shows 2 document exceptions');
 
@@ -1523,7 +1523,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.runAutomatedVerification(application.id);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
 
       await assertRejects(
         () => adminDocumentService.rejectException(application.id, adminUser.id, 'Too short', ['PHOTO']),
@@ -1557,7 +1557,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       );
 
       await authService.logout();
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
 
       await assertRejects(
         () => adminDocumentService.approveException(application.id, adminUser.id),
@@ -1644,7 +1644,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.runAutomatedVerification(application.id);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await adminDocumentService.rejectException(
         application.id,
         adminUser.id,
@@ -2025,7 +2025,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await paymentService.startCheckout(two.application.id);
       await authService.logout();
 
-      await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      await authService.login('admin@aams.test', 'admin', 'ADMIN');
 
       const totals = await adminPaymentService.getPaymentSummaryTotals(one.cycle.id);
       assertEqual(totals.paidCount, 1, 'Totals paidCount = 1');
@@ -2054,7 +2054,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const pending = await paymentService.startCheckout(application.id);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const reason = 'Verified physical bank deposit slip #BR-88412 at admission desk.';
 
       const result = await adminPaymentService.markPaidManually(
@@ -2103,7 +2103,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const pending = await paymentService.startCheckout(application.id);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const reason = 'Bank reconciliation found mismatched challan reference number.';
 
       const result = await adminPaymentService.markFailed(pending.id, adminUser.id, reason);
@@ -2142,7 +2142,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       );
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
 
       await assertRejects(
         () => adminPaymentService.markPaidManually(pending.id, adminUser.id, 'Too short'),
@@ -2259,7 +2259,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       });
       await authService.logout();
 
-      await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const summary = await adminDashboardService.getSummary(app1.cycle.id);
       assertEqual(summary.verifiedPayments, 1, 'Dashboard counts 1 verified payment');
       assertEqual(summary.totalCollected, 1100, 'Dashboard totalCollected = 1100');
@@ -2294,7 +2294,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       );
       await authService.logout();
 
-      await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const appRows = await adminPaymentService.listApplications({ status: 'CONFIRMED' });
       assertEqual(appRows.length, 1, 'Admin listApplications filters CONFIRMED applications');
       const appDetail = await adminPaymentService.getApplicationDetail(application.id);
@@ -2325,7 +2325,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const submittedOnly = await createSubmittedApplication('m4sub');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const res = await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       assertEqual(res.generated, 1, 'Only 1 CONFIRMED application gets an admit card');
       assertEqual(res.skippedNotConfirmed, 3, 'All 3 non-CONFIRMED applications are skipped');
@@ -2364,7 +2364,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
         })
       );
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const firstRun = await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       assertEqual(firstRun.generated, 2, 'First batch generates 2 admit cards');
 
@@ -2383,7 +2383,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const c3 = await createConfirmedApplication('m4det3', 'prog_unit_a');
       await authService.logout();
 
-      await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const thirdRun = await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       assertEqual(thirdRun.generated, 1, 'Third run picks up newly confirmed application');
       assertEqual(thirdRun.skippedAlreadyIssued, 2, 'Skips existing 2');
@@ -2409,7 +2409,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const { user, application } = await createConfirmedApplication('m4notif');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
 
       const updatedApp = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS).find(
@@ -2440,7 +2440,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
     group: 'Admit card & exam seat plan',
     name: 'Exam center and room CRUD validates positive integer capacity and uniqueness constraints',
     async run() {
-      await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const centers = await examCenterService.listCenters();
       assert(centers.length >= 2, 'Seed exam centers are present');
 
@@ -2527,7 +2527,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await createConfirmedApplication('m4roomlock2');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       const room = await examCenterService.createRoom({
         centerId: 'cen_main_campus',
@@ -2578,7 +2578,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await createConfirmedApplication('m4alloc3');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
 
       const roomSmall1 = await examCenterService.createRoom({
@@ -2645,7 +2645,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await createConfirmedApplication('m4cap2');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       const tinyRoom = await examCenterService.createRoom({
         centerId: 'cen_main_campus',
@@ -2692,7 +2692,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
         )
       );
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       await admitCardService.generateAdmitCards('prog_unit_b', adminUser.id);
       await admitCardService.generateAdmitCards('prog_unit_c', adminUser.id);
@@ -2731,7 +2731,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await createConfirmedApplication('m4realloc1');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
 
       await seatPlanService.allocateSeats('prog_unit_a', ['room_101'], adminUser.id);
@@ -2766,7 +2766,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const { user, application } = await createConfirmedApplication('m4pub');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       await seatPlanService.allocateSeats('prog_unit_a', ['room_101'], adminUser.id);
 
@@ -2823,7 +2823,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const a2 = await createConfirmedApplication('m4priv2');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       await seatPlanService.allocateSeats('prog_unit_a', ['room_101'], adminUser.id);
       await authService.logout();
@@ -2879,7 +2879,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
 
       // Admin publishes -> Applicant 1 sees full seat details
       await authService.logout();
-      await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await seatPlanService.publishSeatPlan('prog_unit_a', adminUser.id);
       await authService.logout();
 
@@ -2900,7 +2900,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const { cycle } = await createConfirmedApplication('m4dash1');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
 
       // Stage 1: CONFIRMED, no admit cards -> task_admit_cards
       let tasks = await adminDashboardService.getPendingTasks(cycle.id);
@@ -2947,7 +2947,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
 
       await demoDataService.createDemoConfirmedApplicants('prog_unit_a', 300);
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       const cardRes = await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       assertEqual(cardRes.generated, 301, 'All 301 confirmed applicants receive admit cards');
 
@@ -3138,7 +3138,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const a4 = await createSeatAssignedApplication('m5abs', 'prog_unit_a', 5.0, 5.0);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       // All 3 present get 80 marks; a1 wins via SSC_GPA 5.0 > 4.8; a2 and a3 tie identically; a4 is ABSENT
       await marksService.saveMarks(
         'prog_unit_a',
@@ -3245,7 +3245,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const unitB = await createSeatAssignedApplication('m5unitb', 'prog_unit_b');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       const noSeatCard = getCollection<AdmitCard>(AAMS_STORAGE_KEYS.ADMIT_CARDS).find(
         (c) => c.applicationId === noSeatConfirmed.application.id
@@ -3364,7 +3364,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const a2 = await createSeatAssignedApplication('m5imp2', 'prog_unit_a');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
 
       const badBatch = await marksService.importMarks(
         'prog_unit_a',
@@ -3447,7 +3447,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const a2 = await createSeatAssignedApplication('m5out2', 'prog_unit_a', 4.5, 4.5);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await marksService.saveMarks(
         'prog_unit_a',
         a1.rollNumber,
@@ -3536,7 +3536,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const a1 = await createSeatAssignedApplication('m5pub1', 'prog_unit_a', 5.0, 5.0);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await marksService.saveMarks(
         'prog_unit_a',
         a1.rollNumber,
@@ -3608,7 +3608,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const a2 = await createSeatAssignedApplication('m5cor2', 'prog_unit_a', 5.0, 5.0);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       // Initially a1 gets 80 (#1) and a2 gets 70 (#2)
       await marksService.saveMarks(
         'prog_unit_a',
@@ -3709,7 +3709,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const a2 = await createSeatAssignedApplication('m5priv2', 'prog_unit_a', 4.5, 4.5);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await marksService.saveMarks(
         'prog_unit_a',
         a1.rollNumber,
@@ -3785,7 +3785,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
 
       // Admin publishes -> Applicant 1 sees own result
       await authService.logout();
-      await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await resultService.publishResults('prog_unit_a', adminUser.id);
       await authService.logout();
 
@@ -3807,7 +3807,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const a2 = await createSeatAssignedApplication('m5dash2', 'prog_unit_a', 5.0, 5.0);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
 
       // Stage 1: missing marks
       let tasks = await adminDashboardService.getPendingTasks(a1.cycle.id);
@@ -3877,7 +3877,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const { user, applicant } = await registerApplicantAndGetProfile('m5crud');
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
 
       // Notices CRUD + archive
       const notice = await noticeService.createNotice(
@@ -3915,7 +3915,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       );
 
       // Reactivate restores login
-      await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await adminApplicantService.setApplicantAccountActive(
         applicant.id,
         true,
@@ -4016,7 +4016,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await paymentService.startCheckout(pendingOnly.application.id);
       await authService.logout();
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await marksService.saveMarks(
         'prog_unit_a',
         a1.rollNumber,
@@ -4078,7 +4078,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
 
       await demoDataService.createDemoConfirmedApplicants('prog_unit_a', 300);
 
-      const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+      const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
       await admitCardService.generateAdmitCards('prog_unit_a', adminUser.id);
       const extraRoom = await examCenterService.createRoom({
         centerId: 'cen_science_annex',
@@ -4349,7 +4349,7 @@ async function createSeatAssignedApplication(
   });
   await authService.logout();
 
-  const adminUser = await authService.login('admin@portal.edu', 'admin123', 'ADMIN');
+  const adminUser = await authService.login('admin@aams.test', 'admin', 'ADMIN');
   const cardOut = await admitCardService.generateAdmitCards(programId, adminUser.id);
   const card =
     cardOut.generatedCards.find((c) => c.applicationId === submitted.id) ??

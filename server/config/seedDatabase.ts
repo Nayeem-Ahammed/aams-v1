@@ -28,8 +28,12 @@ export async function seedDatabase(
   repos: ServerRepositories,
   appEnv: AppEnv
 ): Promise<void> {
-  const adminEmail = appEnv.ADMIN_SEED_EMAIL.trim().toLowerCase();
-  const adminPassword = appEnv.ADMIN_SEED_PASSWORD;
+  const adminEmail = (
+    appEnv.ADMIN_SEED_EMAIL.trim() ||
+    (appEnv.NODE_ENV !== 'production' ? 'admin@aams.test' : '')
+  ).toLowerCase();
+  const adminPassword =
+    appEnv.ADMIN_SEED_PASSWORD || (appEnv.NODE_ENV !== 'production' ? 'admin' : '');
 
   if (appEnv.NODE_ENV === 'production' && (!adminEmail || !adminPassword)) {
     throw new Error(
@@ -39,10 +43,11 @@ export async function seedDatabase(
 
   await withTransactionLock(`seed:${repos.store instanceof Object ? 'db' : 'db'}`, async () => {
     if (adminEmail && adminPassword) {
+      const existingAdminById = await repos.users.getById('usr_admin_1');
       const existingUsers = await repos.users.find(
         (u) => u.email.trim().toLowerCase() === adminEmail
       );
-      if (existingUsers.length === 0) {
+      if (!existingAdminById && existingUsers.length === 0) {
         const passwordHash = await bcrypt.hash(adminPassword, 10);
         const adminUser: User = {
           id: 'usr_admin_1',
@@ -55,6 +60,17 @@ export async function seedDatabase(
           createdAt: '2026-12-01T09:00:00.000Z',
         };
         await repos.users.insert(adminUser);
+      } else if (
+        existingAdminById &&
+        !appEnv.ADMIN_SEED_EMAIL.trim() &&
+        appEnv.NODE_ENV !== 'production' &&
+        existingAdminById.email.trim().toLowerCase() !== adminEmail
+      ) {
+        const passwordHash = await bcrypt.hash(adminPassword, 10);
+        await repos.users.update(existingAdminById.id, {
+          email: adminEmail,
+          passwordHash,
+        });
       }
     } else if (appEnv.NODE_ENV !== 'test') {
       console.warn(

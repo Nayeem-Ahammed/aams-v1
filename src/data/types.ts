@@ -136,6 +136,22 @@ export interface AcademicRecord {
   isDemo?: boolean;
 }
 
+export interface BoardStudentRecord {
+  id: string;
+  studentName?: string;
+  sscBoard: string;
+  sscRoll: string;
+  sscYear: number;
+  sscGroup: AcademicGroup;
+  sscGpa: number;
+  hscBoard: string;
+  hscRoll: string;
+  hscYear: number;
+  hscGroup: AcademicGroup;
+  hscGpa: number;
+  uploadedAt: string;
+}
+
 export interface AdmissionCycle {
   id: string;
   name: string;
@@ -391,7 +407,8 @@ export interface AuditLog {
     | 'EXAM_CENTER'
     | 'PROGRAM'
     | 'CYCLE'
-    | 'NOTICE';
+    | 'NOTICE'
+    | 'BOARD_RECORD';
   entityId: string;
   action: string;
   reason: string;

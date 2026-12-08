@@ -5,9 +5,9 @@ import { cycleService } from '../../services/cycleService';
 import { programService } from '../../services/programService';
 import { noticeService } from '../../services/noticeService';
 import { Card } from '../../components/Card';
-import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
+import { LoadingState } from '../../components/LoadingState';
 
 export function LandingPage() {
   const location = useLocation();
@@ -83,12 +83,18 @@ export function LandingPage() {
                   Undergraduate Admission Session {activeCycle.academicYear}
                 </h1>
                 <p className="text-sm text-cou-text-muted">{activeCycle.instructions}</p>
-                <div className="pt-1">
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <Link
+                    to="/eligibility"
+                    className="cou-unit-btn inline-flex min-h-[40px] items-center justify-center rounded-[4px] px-5 py-2 text-sm"
+                  >
+                    Check Eligibility
+                  </Link>
                   <Link
                     to="/register"
-                    className="cou-apply-btn inline-flex min-h-[40px] items-center rounded-[4px] px-5 py-2 text-sm"
+                    className="cou-apply-btn inline-flex min-h-[40px] items-center justify-center rounded-[4px] px-5 py-2 text-sm"
                   >
-                    Apply Online
+                    Sign Up
                   </Link>
                 </div>
               </div>
