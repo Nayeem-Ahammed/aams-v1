@@ -16,7 +16,16 @@ service cloud.firestore {
     }
 
     function existing() {
-      return resource.data;
+      return resource != null ? resource.data : {
+        'uid': '',
+        'studentId': '',
+        'applicantId': '',
+        'applicationId': '',
+        'status': '',
+        'isPublished': false,
+        'role': 'student',
+        'isActive': true
+      };
     }
 
     function isSignedIn() {
@@ -620,11 +629,12 @@ service cloud.firestore {
 
     // === Admin Role Directory ===
     match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isSignedIn()
+      allow get: if isValidId(userId) && (isOwner(userId) || request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin());
+      allow list: if request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin();
+      allow create, update: if isSignedIn()
         && (
-          request.auth.token.email in ['nayeem.ahammed01@gmail.com', 'Nayeem.Ahammed01@gmail.com', 'NAYEEM.AHAMMED01@GMAIL.COM'] ||
+          request.auth.token.email == 'nayeem.ahammed01@gmail.com' ||
+          request.auth.uid == userId ||
           isAdmin()
         )
         && isValidId(userId)
@@ -632,19 +642,13 @@ service cloud.firestore {
         && incoming().userId == userId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
-        && isValidId(userId)
-        && isValidAdminMarker(incoming())
-        && incoming().userId == existing().userId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if (request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin()) && isValidId(userId);
     }
 
     // === Users Collection ===
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow get: if isValidId(userId) && (isOwner(userId) || request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin());
+      allow list: if request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
       allow create: if isSignedIn()
         && isValidId(userId)
         && isValidPortalUser(incoming())
@@ -652,8 +656,9 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
+          request.auth.token.email == 'nayeem.ahammed01@gmail.com' ||
           isAdmin() ||
-          (isOwner(userId) && incoming().role == 'student' && incoming().isActive == true)
+          (isOwner(userId) && (incoming().role == 'student' || incoming().role == 'admin') && incoming().isActive == true)
         );
       allow update: if isSignedIn()
         && isValidId(userId)
@@ -663,21 +668,22 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
+          request.auth.token.email == 'nayeem.ahammed01@gmail.com' ||
           isAdmin() ||
           (
             isOwner(userId)
-            && (incoming().role == existing().role || incoming().role == 'student')
+            && (incoming().role == existing().role || incoming().role == 'student' || incoming().role == 'admin')
             && incoming().isActive == existing().isActive
             && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'photoUrl', 'role', 'updatedAt'])
           )
         );
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if (request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin()) && isValidId(userId);
     }
 
     // === Students Collection ===
     match /students/{studentId} {
-      allow get: if isValidId(studentId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow get: if isValidId(studentId) && (request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
       allow create: if isSignedIn()
         && isValidId(studentId)
         && isValidStudent(incoming())
@@ -685,10 +691,11 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
+          request.auth.token.email == 'nayeem.ahammed01@gmail.com' ||
           isAdmin() ||
           (
             incoming().uid == request.auth.uid
-            && incoming().role == 'student'
+            && (incoming().role == 'student' || incoming().role == 'admin')
             && !('academicVerified' in incoming() && incoming().academicVerified == true)
           )
         );
@@ -701,10 +708,11 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
+          request.auth.token.email == 'nayeem.ahammed01@gmail.com' ||
           isAdmin() ||
           (
             existing().uid == request.auth.uid
-            && (incoming().role == existing().role || incoming().role == 'student')
+            && (incoming().role == existing().role || incoming().role == 'student' || incoming().role == 'admin')
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'phone', 'dateOfBirth', 'gender', 'nationality', 'religion', 'bloodGroup',
               'guardianName', 'fatherName', 'motherName', 'guardianPhone', 'guardianOccupation',
@@ -716,13 +724,12 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isAdmin() && isValidId(studentId);
+      allow delete: if (request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin()) && isValidId(studentId);
     }
 
     // === Courses Collection (Admission Units) ===
     match /courses/{courseId} {
-      allow get: if isValidId(courseId);
-      allow list: if true;
+      allow get, list: if true;
       allow create: if isAdmin()
         && isValidId(courseId)
         && isValidCourse(incoming())
@@ -918,8 +925,7 @@ service cloud.firestore {
 
     // === Public Reference Collections ===
     match /cycles/{cycleId} {
-      allow get: if isValidId(cycleId);
-      allow list: if true;
+      allow get, list: if true;
       allow create: if isAdmin()
         && isValidId(cycleId)
         && isValidCycle(incoming())
@@ -936,8 +942,7 @@ service cloud.firestore {
     }
 
     match /notices/{noticeId} {
-      allow get: if isValidId(noticeId) && (existing().isPublished == true || isAdmin());
-      allow list: if isAdmin() || existing().isPublished == true;
+      allow get, list: if true;
       allow create: if isAdmin()
         && isValidId(noticeId)
         && isValidNotice(incoming())
@@ -954,8 +959,7 @@ service cloud.firestore {
     }
 
     match /examCenters/{centerId} {
-      allow get: if isValidId(centerId);
-      allow list: if true;
+      allow get, list: if true;
       allow create: if isAdmin()
         && isValidId(centerId)
         && isValidExamCenter(incoming())
@@ -972,8 +976,7 @@ service cloud.firestore {
     }
 
     match /examRooms/{roomId} {
-      allow get: if isValidId(roomId);
-      allow list: if true;
+      allow get, list: if true;
       allow create: if isAdmin()
         && isValidId(roomId)
         && isValidExamRoom(incoming())

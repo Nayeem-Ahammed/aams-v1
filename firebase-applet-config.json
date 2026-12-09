@@ -1,12 +1,10 @@
 {
-  "projectId": "propane-footing-7lhpf",
-  "appId": "1:98458529940:web:d1afa757ac2b4250144481",
-  "apiKey": "AIzaSyApbgFLpiya6huy3TJgwzuK6ngYzJxIx4g",
-  "authDomain": "propane-footing-7lhpf.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-aamsv1-0d919ca6-2459-4cd7-8c35-98e7aaf69dd1",
-  "storageBucket": "propane-footing-7lhpf.firebasestorage.app",
-  "messagingSenderId": "98458529940",
-  "measurementId": "",
-  "oAuthClientId": "98458529940-jluh8gegecoll4u8udatbb1ctolo7cr0.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "projectId": "aams-f5b6c",
+  "appId": "1:419550219618:web:cc2e8c37bc85b4752a703b",
+  "apiKey": "AIzaSyAodQNX10Jus8pfKCro2kqd6C1OB0BUf1E",
+  "authDomain": "aams-f5b6c.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "aams-f5b6c.firebasestorage.app",
+  "messagingSenderId": "419550219618",
+  "measurementId": "G-2N5MB07TV3"
 }

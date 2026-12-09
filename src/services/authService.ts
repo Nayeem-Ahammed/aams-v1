@@ -10,6 +10,8 @@ import {
 } from '../data/store';
 import type { Applicant, PublicUser, User, UserRole } from '../data/types';
 import { apiRequest, clearClientCsrfCache } from '../lib/apiClient';
+import { auth } from '../firebase';
+import { signOut } from 'firebase/auth';
 import {
   clearFirebaseSessionState,
   ensureSignedInUserDocuments,
@@ -235,8 +237,6 @@ export const authService = {
 
   async logout(): Promise<void> {
     try {
-      const { signOut } = await import('firebase/auth');
-      const { auth } = await import('../firebase');
       if (auth.currentUser) {
         await signOut(auth);
       }

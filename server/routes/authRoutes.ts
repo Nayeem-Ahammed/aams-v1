@@ -244,10 +244,15 @@ export function createAuthRouter(repos: ServerRepositories, appEnv: AppEnv): Rou
           throw unauthorized('Unrecognized Firebase signing key.', 'INVALID_FIREBASE_TOKEN');
         }
 
+        const targetProjectId = process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId;
+        if (!targetProjectId) {
+          throw unauthorized('Firebase project ID is not configured.', 'FIREBASE_NOT_CONFIGURED');
+        }
+
         const verified = jwt.verify(idToken, certPem, {
           algorithms: ['RS256'],
-          audience: firebaseConfig.projectId,
-          issuer: `https://securetoken.google.com/${firebaseConfig.projectId}`,
+          audience: targetProjectId,
+          issuer: `https://securetoken.google.com/${targetProjectId}`,
         }) as jwt.JwtPayload & {
           email?: string;
           email_verified?: boolean;
