@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Admit Card — Comilla University Undergraduate Admission Test</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+      :root {
+        --ink: #14213d;
+        --accent: #0b5d3b;
+        --paper: #ffffff;
+        --screen-bg: #e9ecef;
+        --border-muted: #b8c4d4;
+        --font-serif: 'Noto Serif Bengali', Georgia, 'Times New Roman', serif;
+        --font-sans: 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+
+      @page {
+        size: A4 portrait;
+        margin: 0;
+      }
+
+      * {
+        box-sizing: border-box;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--screen-bg);
+        color: var(--ink);
+        font-family: var(--font-sans);
+      }
+
+      .toolbar {
+        width: 210mm;
+        max-width: calc(100% - 24px);
+        margin: 14px auto 12px;
+        padding: 10px 14px;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .toolbar-uploads {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .upload-control {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--ink);
+        cursor: pointer;
+      }
+
+      .upload-btn {
+        display: inline-flex;
+        align-items: center;
+        padding: 6px 10px;
+        border: 1px solid var(--ink);
+        border-radius: 3px;
+        background: #ffffff;
+        color: var(--ink);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .upload-btn:hover {
+        background: #f1f5f9;
+      }
+
+      .upload-control input[type='file'] {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        border: 0;
+      }
+
+      .print-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 8px 18px;
+        border: 1px solid var(--accent);
+        border-radius: 3px;
+        background: var(--accent);
+        color: #ffffff;
+        font-family: var(--font-sans);
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .print-btn:hover {
+        background: #08482e;
+      }
+
+      .sheet-scroll {
+        width: 100%;
+        overflow-x: auto;
+        padding: 0 12px 24px;
+      }
+
+      .page {
+        width: 210mm;
+        height: 297mm;
+        padding: 12mm;
+        margin: 0 auto;
+        background: var(--paper);
+        color: var(--ink);
+      }
+
+      .admit-card {
+        width: 100%;
+        height: 100%;
+        border: 2px solid var(--ink);
+        padding: 8mm;
+        background: var(--paper);
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* 1. Header Row (3 Columns) */
+      .card-header {
+        display: grid;
+        grid-template-columns: 30mm 1fr 30mm;
+        align-items: center;
+        gap: 4mm;
+        padding-bottom: 4mm;
+        border-bottom: 1.5px solid var(--accent);
+      }
+
+      .logo-box {
+        width: 26mm;
+        height: 26mm;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #cuLogo {
+        width: 26mm;
+        height: 26mm;
+        object-fit: contain;
+        display: block;
+      }
+
+      .logo-fallback {
+        width: 26mm;
+        height: 26mm;
+        display: none;
+      }
+
+      .logo-box.is-fallback #cuLogo {
+        display: none;
+      }
+
+      .logo-box.is-fallback .logo-fallback {
+        display: block;
+      }
+
+      .header-center {
+        text-align: center;
+      }
+
+      .uni-title {
+        margin: 0 0 1.8mm;
+        font-family: var(--font-serif);
+        font-size: 21pt;
+        line-height: 1.18;
+        font-weight: 700;
+        color: var(--accent);
+      }
+
+      .cycle-subtitle {
+        margin: 0;
+        font-family: var(--font-serif);
+        font-size: 11.2pt;
+        line-height: 1.3;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .photo-box {
+        width: 28mm;
+        height: 34mm;
+        border: 1.5px solid var(--ink);
+        justify-self: end;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        background: #ffffff;
+      }
+
+      #applicantPhoto {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+
+      .photo-placeholder {
+        display: none;
+        padding: 2mm;
+        text-align: center;
+        font-size: 8.5pt;
+        font-weight: 600;
+        line-height: 1.35;
+        color: var(--ink);
+      }
+
+      .photo-box.is-missing #applicantPhoto {
+        display: none;
+      }
+
+      .photo-box.is-missing .photo-placeholder {
+        display: block;
+      }
+
+      /* 2. Center Title Badge */
+      .badge-wrap {
+        margin: 4.5mm 0 3.5mm;
+        text-align: center;
+      }
+
+      .admit-badge {
+        display: inline-block;
+        padding: 1.4mm 8.5mm;
+        border: 1.5px solid var(--accent);
+        border-radius: 999px;
+        font-family: var(--font-serif);
+        font-size: 12.5pt;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: var(--accent);
+        background: #ffffff;
+      }
+
+      /* 3. Meta Row */
+      .meta-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 2.2mm 3mm;
+        margin-bottom: 4.5mm;
+        border-top: 1px solid var(--border-muted);
+        border-bottom: 1px solid var(--border-muted);
+        font-size: 11pt;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .meta-item strong {
+        color: var(--accent);
+        font-weight: 700;
+      }
+
+      /* 4. Info Section */
+      .info-grid {
+        display: grid;
+        grid-template-columns: 1fr 40mm;
+        gap: 6mm;
+        align-items: start;
+      }
+
+      .details-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 10.2pt;
+        line-height: 1.4;
+      }
+
+      .details-table th,
+      .details-table td {
+        padding: 2mm 0;
+        border-bottom: 1px dotted #64748b;
+        vertical-align: top;
+        text-align: left;
+        color: var(--ink);
+      }
+
+      .details-table th {
+        width: 27mm;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .details-table td.colon {
+        width: 4mm;
+        text-align: center;
+        font-weight: 600;
+      }
+
+      .details-table td.value {
+        font-weight: 500;
+      }
+
+      .details-table td.value-strong {
+        font-weight: 700;
+      }
+
+      .qr-column {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+      }
+
+      .qr-frame {
+        width: 38mm;
+        height: 38mm;
+        padding: 1mm;
+        border: 1px solid var(--ink);
+        background: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #qrCode {
+        width: 36mm;
+        height: 36mm;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #qrCode img,
+      #qrCode canvas {
+        width: 36mm !important;
+        height: 36mm !important;
+        display: block;
+      }
+
+      .qr-offline {
+        font-size: 7.5pt;
+        line-height: 1.3;
+        color: var(--ink);
+        padding: 2mm;
+        word-break: break-word;
+      }
+
+      .qr-caption {
+        margin: 1.8mm 0 0;
+        font-size: 8.2pt;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      /* 5. Applicant Signature */
+      .signature-row {
+        margin-top: 9mm;
+        margin-bottom: 4.5mm;
+        display: flex;
+        justify-content: flex-end;
+      }
+
+      .signature-block {
+        width: 48mm;
+        text-align: center;
+      }
+
+      .signature-line {
+        border-top: 1px solid var(--ink);
+        margin-bottom: 1.3mm;
+      }
+
+      .signature-label {
+        font-size: 9pt;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      /* 6. Instructions Block */
+      .instructions-block {
+        border-top: 1.5px solid var(--ink);
+        padding-top: 3.5mm;
+      }
+
+      .instructions-heading {
+        margin: 0 0 2.5mm;
+        font-family: var(--font-serif);
+        font-size: 11.5pt;
+        font-weight: 700;
+        color: var(--accent);
+      }
+
+      .instructions-list {
+        font-size: 9.4pt;
+        line-height: 1.48;
+        color: var(--ink);
+        text-align: justify;
+      }
+
+      .instructions-list p {
+        margin: 0 0 1.8mm;
+      }
+
+      .instructions-list p:last-child {
+        margin-bottom: 0;
+      }
+
+      @media print {
+        html,
+        body {
+          width: 210mm;
+          height: 297mm;
+          margin: 0;
+          padding: 0;
+          background: #ffffff;
+          overflow: hidden;
+        }
+
+        .no-print {
+          display: none !important;
+        }
+
+        .sheet-scroll {
+          overflow: visible;
+          padding: 0;
+          margin: 0;
+        }
+
+        .page {
+          width: 210mm;
+          height: 297mm;
+          padding: 12mm;
+          margin: 0;
+          page-break-after: avoid;
+          break-after: page;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar no-print" role="region" aria-label="Admit Card Controls">
+      <div class="toolbar-uploads">
+        <label class="upload-control">
+          <span class="upload-btn">Upload logo</span>
+          <input id="logoInput" type="file" accept="image/*" />
+        </label>
+        <label class="upload-control">
+          <span class="upload-btn">Upload applicant photo</span>
+          <input id="photoInput" type="file" accept="image/*" />
+        </label>
+      </div>
+      <button id="printBtn" class="print-btn" type="button">Print Admit Card</button>
+    </div>
+
+    <div class="sheet-scroll">
+      <main class="page">
+        <section class="admit-card" aria-label="Comilla University Admit Card">
+          <!-- 1. Header Row -->
+          <header class="card-header">
+            <div id="logoBox" class="logo-box">
+              <img id="cuLogo" src="logo.png" alt="Comilla University logo" />
+              <svg
+                id="cuLogoFallback"
+                class="logo-fallback"
+                viewBox="0 0 100 100"
+                role="img"
+                aria-label="Comilla University circular emblem"
+              >
+                <circle cx="50" cy="50" r="46" fill="#0b5d3b" />
+                <circle cx="50" cy="50" r="40" fill="none" stroke="#ffffff" stroke-width="2" />
+                <text
+                  x="50"
+                  y="57"
+                  text-anchor="middle"
+                  fill="#ffffff"
+                  font-family="Georgia, 'Times New Roman', serif"
+                  font-size="26"
+                  font-weight="700"
+                >
+                  CoU
+                </text>
+              </svg>
+            </div>
+
+            <div class="header-center">
+              <h1 class="uni-title">Comilla University</h1>
+              <p id="cycleText" class="cycle-subtitle">Undergraduate Admission Test 2026-2027</p>
+            </div>
+
+            <div id="photoBox" class="photo-box">
+              <img id="applicantPhoto" src="applicant.jpg" alt="Applicant photo" />
+              <span class="photo-placeholder">Applicant Photo</span>
+            </div>
+          </header>
+
+          <!-- 2. Center Title -->
+          <div class="badge-wrap">
+            <span class="admit-badge">Admit Card</span>
+          </div>
+
+          <!-- 3. Meta Row -->
+          <div class="meta-row">
+            <span class="meta-item">Unit : <strong id="metaUnit">A</strong></span>
+            <span class="meta-item">Roll : <strong id="metaRoll">260012345</strong></span>
+          </div>
+
+          <!-- 4. Info Section -->
+          <div class="info-grid">
+            <table class="details-table" aria-label="Applicant and Examination Details">
+              <tbody>
+                <tr>
+                  <th scope="row">Candidate</th>
+                  <td class="colon">:</td>
+                  <td id="fieldName" class="value value-strong">Mohammad Rahim Uddin</td>
+                </tr>
+                <tr>
+                  <th scope="row">Father</th>
+                  <td class="colon">:</td>
+                  <td id="fieldFather" class="value">Abdul Karim</td>
+                </tr>
+                <tr>
+                  <th scope="row">Mother</th>
+                  <td class="colon">:</td>
+                  <td id="fieldMother" class="value">Rahima Begum</td>
+                </tr>
+                <tr>
+                  <th scope="row">Quota</th>
+                  <td class="colon">:</td>
+                  <td id="fieldQuota" class="value">General</td>
+                </tr>
+                <tr>
+                  <th scope="row">Date &amp; Time</th>
+                  <td class="colon">:</td>
+                  <td id="fieldDateTime" class="value">15 January 2027, 10:00 AM - 11:00 AM</td>
+                </tr>
+                <tr>
+                  <th scope="row">Exam Hall</th>
+                  <td class="colon">:</td>
+                  <td id="fieldExamHall" class="value">Room 305, Science Building</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div class="qr-column">
+              <div class="qr-frame">
+                <div id="qrCode" aria-label="QR code encoding applicant information"></div>
+              </div>
+              <p class="qr-caption">Scan for applicant info</p>
+            </div>
+          </div>
+
+          <!-- 5. Applicant Signature -->
+          <div class="signature-row">
+            <div class="signature-block">
+              <div class="signature-line"></div>
+              <div class="signature-label">Applicant Signature</div>
+            </div>
+          </div>
+
+          <!-- 6. Instructions Block -->
+          <section class="instructions-block" aria-label="নির্দেশাবলী">
+            <h2 class="instructions-heading">নির্দেশাবলী</h2>
+            <div class="instructions-list">
+              <p>
+                ১। অনলাইনে প্রদত্ত প্রবেশপত্র অবশ্যই A4 সাইজের অফসেট কাগজে কালার প্রিন্ট করে আনতে হবে।
+              </p>
+              <p>
+                ২। পরীক্ষার্থীকে অবশ্যই তার জন্য নির্ধারিত পরীক্ষা কেন্দ্রের নির্দিষ্ট কক্ষের নির্ধারিত আসনে পরীক্ষা দিতে হবে। পরীক্ষার্থীরা পরীক্ষার একদিন পূর্বে প্রবেশপত্রের উপরে অবস্থিত QR কোড স্ক্যান করে আসন দেখতে পারবে।
+              </p>
+              <p>
+                ৩। পরীক্ষা আরম্ভ হওয়ার অন্তত ৩০ মিনিট পূর্বে পরীক্ষার্থীকে পরীক্ষা কেন্দ্রে উপস্থিত হতে হবে। পরীক্ষা আরম্ভ হওয়ার ১৫ মিনিট পর পরীক্ষা কেন্দ্রে প্রবেশ করতে দেওয়া হবে না।
+              </p>
+              <p>
+                ৪। উত্তরপত্রে সকল প্রকার লেখার কাজে কালো কালির বল পয়েন্ট কলম ব্যবহার করতে হবে।
+              </p>
+              <p>
+                ৫। ভর্তি পরীক্ষার সময় পরীক্ষার্থীকে প্রবেশপত্র এবং উচ্চ মাধ্যমিকের মূল রেজিস্ট্রেশন কার্ড অবশ্যই সঙ্গে আনতে হবে।
+              </p>
+              <p>
+                ৬। ক্যালকুলেটর, স্মার্ট ওয়াচ, মেমোরি যুক্ত ঘড়ি, মোবাইল ফোন, ব্লু-টুথ বা টেলিযোগাযোগ করা যায় এরূপ কোন ইলেকট্রনিক ডিভাইস পরীক্ষার হলে ব্যবহার সম্পূর্ণভাবে নিষিদ্ধ। পরীক্ষা চলাকালীন সময়ে পরীক্ষার হলে কোন পরীক্ষার্থীর নিকট এরূপ কিছু পাওয়া গেলে বিধি অনুযায়ী ব্যবস্থা গ্রহণ করা হবে।
+              </p>
+              <p>
+                ৭। বিভিন্ন স্তরে সংগৃহীত আবেদনকারীর ছবি বায়োমেট্রিক ভেরিফিকেশনে ব্যবহার করা হবে। ভেরিফিকেশনে কোন প্রকার অসঙ্গতি পাওয়া গেলে আবেদনকারীর আবেদন বাতিল করা হবে।
+              </p>
+            </div>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      // Single data object: populate from backend/API or URL query params
+      const admitCardData = {
+        cycle: '2026-2027',
+        unit: 'A',
+        roll: '260012345',
+        name: 'Mohammad Rahim Uddin',
+        father: 'Abdul Karim',
+        mother: 'Rahima Begum',
+        quota: 'General',
+        dateTime: '15 January 2027, 10:00 AM - 11:00 AM',
+        examHall: 'Room 305, Science Building',
+        photoUrl: 'applicant.jpg',
+        logoUrl: '/assets/aistudio/cou-logo_1054cf99.png',
+      };
+
+      const elements = {
+        cycleText: document.getElementById('cycleText'),
+        metaUnit: document.getElementById('metaUnit'),
+        metaRoll: document.getElementById('metaRoll'),
+        fieldName: document.getElementById('fieldName'),
+        fieldFather: document.getElementById('fieldFather'),
+        fieldMother: document.getElementById('fieldMother'),
+        fieldQuota: document.getElementById('fieldQuota'),
+        fieldDateTime: document.getElementById('fieldDateTime'),
+        fieldExamHall: document.getElementById('fieldExamHall'),
+        logoBox: document.getElementById('logoBox'),
+        cuLogo: document.getElementById('cuLogo'),
+        photoBox: document.getElementById('photoBox'),
+        applicantPhoto: document.getElementById('applicantPhoto'),
+        qrCode: document.getElementById('qrCode'),
+        logoInput: document.getElementById('logoInput'),
+        photoInput: document.getElementById('photoInput'),
+        printBtn: document.getElementById('printBtn'),
+      };
+
+      function applyQueryParams() {
+        const params = new URLSearchParams(window.location.search);
+        const keys = [
+          'cycle',
+          'unit',
+          'roll',
+          'name',
+          'father',
+          'mother',
+          'quota',
+          'dateTime',
+          'examHall',
+          'photoUrl',
+          'logoUrl',
+        ];
+        keys.forEach((key) => {
+          const val = params.get(key);
+          if (val !== null && val.trim() !== '') {
+            admitCardData[key] = val.trim();
+          }
+        });
+      }
+
+      function buildQrCode() {
+        const container = elements.qrCode;
+        container.innerHTML = '';
+
+        const payload = JSON.stringify({
+          roll: admitCardData.roll,
+          name: admitCardData.name,
+          unit: admitCardData.unit,
+          examHall: admitCardData.examHall,
+          dateTime: admitCardData.dateTime,
+        });
+
+        if (typeof window.QRCode === 'function') {
+          new window.QRCode(container, {
+            text: payload,
+            width: 136,
+            height: 136,
+            colorDark: '#14213d',
+            colorLight: '#ffffff',
+            correctLevel: window.QRCode.CorrectLevel.M,
+          });
+        } else {
+          const msg = document.createElement('div');
+          msg.className = 'qr-offline';
+          msg.textContent = 'QR unavailable offline';
+          container.appendChild(msg);
+        }
+      }
+
+      function updateImage(imgEl, boxEl, fallbackClass, src) {
+        if (!src) {
+          boxEl.classList.add(fallbackClass);
+          imgEl.removeAttribute('src');
+          return;
+        }
+        boxEl.classList.remove(fallbackClass);
+        if (imgEl.getAttribute('src') !== src) {
+          imgEl.src = src;
+        }
+      }
+
+      function renderAdmitCard(patch) {
+        if (patch && typeof patch === 'object') {
+          Object.assign(admitCardData, patch);
+        }
+
+        const cycleLabel = String(admitCardData.cycle || '').trim();
+        elements.cycleText.textContent = cycleLabel.toLowerCase().includes('admission test')
+          ? cycleLabel
+          : `Undergraduate Admission Test ${cycleLabel}`;
+
+        elements.metaUnit.textContent = admitCardData.unit || '—';
+        elements.metaRoll.textContent = admitCardData.roll || '—';
+        elements.fieldName.textContent = admitCardData.name || '—';
+        elements.fieldFather.textContent = admitCardData.father || '—';
+        elements.fieldMother.textContent = admitCardData.mother || '—';
+        elements.fieldQuota.textContent = admitCardData.quota || 'General';
+        elements.fieldDateTime.textContent = admitCardData.dateTime || '—';
+        elements.fieldExamHall.textContent = admitCardData.examHall || '—';
+
+        updateImage(elements.cuLogo, elements.logoBox, 'is-fallback', admitCardData.logoUrl);
+        updateImage(
+          elements.applicantPhoto,
+          elements.photoBox,
+          'is-missing',
+          admitCardData.photoUrl
+        );
+
+        buildQrCode();
+      }
+
+      function bindImageEvents() {
+        elements.cuLogo.addEventListener('load', () => {
+          elements.logoBox.classList.remove('is-fallback');
+        });
+        elements.cuLogo.addEventListener('error', () => {
+          elements.logoBox.classList.add('is-fallback');
+        });
+
+        elements.applicantPhoto.addEventListener('load', () => {
+          elements.photoBox.classList.remove('is-missing');
+        });
+        elements.applicantPhoto.addEventListener('error', () => {
+          elements.photoBox.classList.add('is-missing');
+        });
+      }
+
+      function bindFilePreview(inputEl, fieldName) {
+        inputEl.addEventListener('change', (event) => {
+          const file = event.target.files && event.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === 'string') {
+              renderAdmitCard({ [fieldName]: reader.result });
+            }
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+
+      elements.printBtn.addEventListener('click', () => {
+        window.print();
+      });
+
+      bindImageEvents();
+      bindFilePreview(elements.logoInput, 'logoUrl');
+      bindFilePreview(elements.photoInput, 'photoUrl');
+      applyQueryParams();
+      renderAdmitCard();
+
+      // Expose helper for dynamic backend/API hydration
+      window.admitCardData = admitCardData;
+      window.renderAdmitCard = renderAdmitCard;
+    </script>
+  </body>
+</html>

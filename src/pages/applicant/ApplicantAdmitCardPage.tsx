@@ -307,6 +307,22 @@ export function ApplicantAdmitCardPage() {
     );
   }
 
+  const printSheetParams = new URLSearchParams({
+    cycle: cardView.cycle.name,
+    unit: cardView.program.unitCode,
+    roll: cardView.admitCard.rollNumber,
+    name: cardView.applicantName,
+    father: cardView.fatherName,
+    dateTime: `${cardView.admitCard.examDate}, ${cardView.admitCard.examTime}`,
+    examHall: cardView.seat
+      ? `Room ${cardView.seat.roomNumber}, ${cardView.seat.buildingName}`
+      : 'To be announced',
+  });
+  if (cardView.photoUrl) {
+    printSheetParams.set('photoUrl', cardView.photoUrl);
+  }
+  const printSheetHref = `/admit-card.html?${printSheetParams.toString()}`;
+
   return (
     <div className="mx-auto max-w-[920px] space-y-6 pb-20 md:pb-0">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between aams-no-print">
@@ -326,6 +342,15 @@ export function ApplicantAdmitCardPage() {
         </div>
 
         <div className="hidden md:flex items-center gap-3">
+          <a
+            href={printSheetHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-[4px] border border-cou-border bg-white px-4 py-2 text-sm font-semibold text-cou-text-main hover:bg-cou-bg-muted"
+          >
+            <Printer className="h-4 w-4 text-cou-blue" aria-hidden="true" />
+            <span>A4 Print Sheet</span>
+          </a>
           <Button type="button" variant="primary-blue" onClick={handlePrint}>
             <Printer className="h-4 w-4" aria-hidden="true" />
             <span>Print / Download PDF</span>

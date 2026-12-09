@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Award,
   Bell,
@@ -14,11 +14,15 @@ import {
   LogOut,
   MapPin,
   Menu,
+  UserCircle,
   X,
 } from 'lucide-react';
 import type { Notification, User } from '../data/types';
+import { applicantProfileService } from '../services/applicantProfileService';
+import { applicationService } from '../services/applicationService';
 import { authService } from '../services/authService';
 import { cycleService } from '../services/cycleService';
+import { documentService } from '../services/documentService';
 import { notificationService } from '../services/notificationService';
 import { HeaderBrand } from '../components/HeaderBrand';
 import { EmptyState } from '../components/EmptyState';
@@ -48,6 +52,7 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
 
   const [cycleName, setCycleName] = useState('2026-2027');
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
 
   useEffect(() => {
@@ -58,19 +63,59 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    Promise.all([cycleService.getActiveCycle(), authService.getCurrentUser()]).then(
-      async ([cycle, user]) => {
+
+    const loadHeaderUser = async () => {
+      const [cycle, user] = await Promise.all([
+        cycleService.getActiveCycle(),
+        authService.getCurrentUser(),
+      ]);
+      if (!active) return;
+      if (cycle) setCycleName(cycle.name);
+      if (user) {
+        setCurrentUser(user);
+        const [list, applicant] = await Promise.all([
+          notificationService.getNotificationsByUser(user.id),
+          applicantProfileService.getApplicantByUserId(user.id).catch(() => null),
+        ]);
         if (!active) return;
-        if (cycle) setCycleName(cycle.name);
-        if (user) {
-          setCurrentUser(user);
-          const list = await notificationService.getNotificationsByUser(user.id);
-          if (active) setNotifications(list);
+        setNotifications(list);
+
+        if (applicant?.profilePhotoDataUrl) {
+          setAvatarUrl(applicant.profilePhotoDataUrl);
+          return;
+        }
+
+        if (applicant && cycle) {
+          try {
+            const app = await applicationService.getMyApplication(applicant.id, cycle.id);
+            if (app && app.status !== 'DRAFT') {
+              const checklist = await documentService.getDocumentChecklist(app.id);
+              const photoItem = checklist.find((item) => item.docType === 'PHOTO');
+              if (active) {
+                setAvatarUrl(photoItem?.document?.previewDataUrl ?? null);
+              }
+              return;
+            }
+          } catch {
+            // Keep initials fallback if document photo preview is unavailable
+          }
+        }
+        if (active) {
+          setAvatarUrl(null);
         }
       }
-    );
+    };
+
+    void loadHeaderUser();
+
+    const handleProfileUpdated = () => {
+      void loadHeaderUser();
+    };
+    window.addEventListener('aams-profile-updated', handleProfileUpdated);
+
     return () => {
       active = false;
+      window.removeEventListener('aams-profile-updated', handleProfileUpdated);
     };
   }, [location.pathname]);
 
@@ -211,7 +256,7 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
               )}
             </div>
 
-            {/* User Menu with Sign Out */}
+            {/* User Menu with My Profile & Sign Out */}
             <div className="relative">
               <button
                 type="button"
@@ -222,6 +267,13 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
                 className="inline-flex min-h-[44px] lg:min-h-[38px] items-center gap-1.5 sm:gap-2 rounded-[4px] border border-cou-border bg-white px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-cou-text-main hover:bg-cou-bg-page"
                 aria-expanded={userMenuOpen}
               >
+                {avatarUrl && (
+                  <img
+                    src={avatarUrl}
+                    alt={`${currentUser?.fullName ?? 'Applicant'} avatar`}
+                    className="h-5 w-5 shrink-0 rounded-full border border-cou-border object-cover"
+                  />
+                )}
                 <span className="max-w-[84px] sm:max-w-[120px] truncate">
                   {currentUser?.fullName ?? 'Applicant'}
                 </span>
@@ -229,12 +281,26 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 mt-2 w-56 rounded-[4px] border border-cou-border bg-white p-2 shadow-lg">
+                <div className="absolute right-0 mt-2 w-60 rounded-[4px] border border-cou-border bg-white p-2 shadow-lg">
                   <div className="border-b border-cou-border px-2.5 py-2 text-xs">
                     <p className="truncate font-semibold text-cou-text-main">
                       {currentUser?.fullName}
                     </p>
                     <p className="truncate text-cou-text-muted">{currentUser?.email}</p>
+                  </div>
+                  <div className="mt-1 border-b border-cou-border pb-1">
+                    <Link
+                      to="/applicant/profile"
+                      className="flex min-h-[40px] w-full items-start gap-2 rounded-[4px] px-2.5 py-1.5 text-xs text-cou-text-main hover:bg-cou-blue-light/50 hover:text-cou-blue"
+                    >
+                      <UserCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cou-blue" aria-hidden="true" />
+                      <span className="min-w-0">
+                        <span className="block font-semibold">My Profile</span>
+                        <span className="block text-[11px] text-cou-text-muted">
+                          Name, photo &amp; academic record
+                        </span>
+                      </span>
+                    </Link>
                   </div>
                   <button
                     type="button"

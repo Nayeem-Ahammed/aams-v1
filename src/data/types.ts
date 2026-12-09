@@ -115,6 +115,7 @@ export interface Applicant {
   permanentAddress?: string;
   sameAsPresentAddress?: boolean;
   district?: string;
+  profilePhotoDataUrl?: string;
   /** DEV-ONLY: Flag identifying generated demo records for cleanup. */
   isDemo?: boolean;
 }

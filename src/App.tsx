@@ -21,6 +21,7 @@ import { DevServerCheckPage } from './pages/public/DevServerCheckPage';
 import { NotFoundPage } from './pages/public/NotFoundPage';
 
 import { ApplicantDashboardPage } from './pages/applicant/ApplicantDashboardPage';
+import { ApplicantProfilePage } from './pages/applicant/ApplicantProfilePage';
 import { ApplicantEligibilityPage } from './pages/applicant/ApplicantEligibilityPage';
 import { ApplicantApplicationPage } from './pages/applicant/ApplicantApplicationPage';
 import { ApplicantDocumentsPage } from './pages/applicant/ApplicantDocumentsPage';
@@ -29,6 +30,8 @@ import { ApplicantAdmitCardPage } from './pages/applicant/ApplicantAdmitCardPage
 import { ApplicantSeatPlanPage } from './pages/applicant/ApplicantSeatPlanPage';
 import { ApplicantResultPage } from './pages/applicant/ApplicantResultPage';
 import { ApplicantStatusPage } from './pages/applicant/ApplicantStatusPage';
+import { ApplicantNoticesPage } from './pages/applicant/ApplicantNoticesPage';
+import { ApplicantSupportPage } from './pages/applicant/ApplicantSupportPage';
 
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { AdminCyclesProgramsPage } from './pages/admin/AdminCyclesProgramsPage';
@@ -122,6 +125,8 @@ export default function App() {
         <Route path="/applicant" element={<ApplicantShell />}>
           <Route index element={<Navigate to="/applicant/dashboard" replace />} />
           <Route path="dashboard" element={<ApplicantDashboardPage />} />
+          <Route path="profile" element={<ApplicantProfilePage />} />
+          <Route path="academic" element={<ApplicantEligibilityPage />} />
           <Route path="eligibility" element={<ApplicantEligibilityPage />} />
           <Route path="application" element={<ApplicantApplicationPage />} />
           <Route path="documents" element={<ApplicantDocumentsPage />} />
@@ -130,6 +135,8 @@ export default function App() {
           <Route path="admit-card" element={<ApplicantAdmitCardPage />} />
           <Route path="seat-plan" element={<ApplicantSeatPlanPage />} />
           <Route path="result" element={<ApplicantResultPage />} />
+          <Route path="notices" element={<ApplicantNoticesPage />} />
+          <Route path="support" element={<ApplicantSupportPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
 

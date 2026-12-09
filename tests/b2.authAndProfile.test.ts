@@ -478,6 +478,28 @@ describe('Step B2: Auth, JWT cookies, CSRF, rate limit, RBAC, profile & notifica
     expect(validProfilePut.status).toBe(200);
     expect(validProfilePut.body.applicant.id).toBe(regA.body.applicant.id);
     expect(validProfilePut.body.applicant.permanentAddress).toBe('Kandirpar, Cumilla');
+
+    // Profile allows updating display name and valid profile photo data URL
+    const samplePngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const identityPut = await agentA
+      .put('/api/applicant/profile')
+      .set('X-CSRF-Token', csrfA)
+      .send({
+        fullName: 'Amina Rahman Updated',
+        profilePhotoDataUrl: samplePngDataUrl,
+      });
+    expect(identityPut.status).toBe(200);
+    expect(identityPut.body.user.fullName).toBe('Amina Rahman Updated');
+    expect(identityPut.body.applicant.profilePhotoDataUrl).toBe(samplePngDataUrl);
+
+    // Rejects invalid photo data URL
+    const badPhotoPut = await agentA
+      .put('/api/applicant/profile')
+      .set('X-CSRF-Token', csrfA)
+      .send({
+        profilePhotoDataUrl: 'https://example.com/evil.png',
+      });
+    expect(badPhotoPut.status).toBe(400);
   });
 
   it('rejects expired JWT with 401', async () => {

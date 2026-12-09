@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Payment Receipt — Comilla University Undergraduate Admission Test</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+      :root {
+        --ink: #14213d;
+        --accent: #0b5d3b;
+        --tint-bg: #f1f7f4;
+        --tint-border: #bfd3c8;
+        --danger: #b91c1c;
+        --muted: #526075;
+        --paper: #ffffff;
+        --screen-bg: #e9ecef;
+        --border-muted: #b8c4d4;
+        --font-serif: 'Noto Serif Bengali', Georgia, 'Times New Roman', serif;
+        --font-sans: 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+
+      @page {
+        size: A4 portrait;
+        margin: 0;
+      }
+
+      * {
+        box-sizing: border-box;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--screen-bg);
+        color: var(--ink);
+        font-family: var(--font-sans);
+      }
+
+      .toolbar {
+        width: 210mm;
+        max-width: calc(100% - 24px);
+        margin: 14px auto 12px;
+        padding: 10px 14px;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .upload-control {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--ink);
+        cursor: pointer;
+      }
+
+      .upload-btn {
+        display: inline-flex;
+        align-items: center;
+        padding: 6px 10px;
+        border: 1px solid var(--ink);
+        border-radius: 3px;
+        background: #ffffff;
+        color: var(--ink);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .upload-btn:hover {
+        background: #f1f5f9;
+      }
+
+      .upload-control input[type='file'] {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        border: 0;
+      }
+
+      .print-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 8px 18px;
+        border: 1px solid var(--accent);
+        border-radius: 3px;
+        background: var(--accent);
+        color: #ffffff;
+        font-family: var(--font-sans);
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .print-btn:hover {
+        background: #08482e;
+      }
+
+      .sheet-scroll {
+        width: 100%;
+        overflow-x: auto;
+        padding: 0 12px 24px;
+      }
+
+      .page {
+        width: 210mm;
+        height: 297mm;
+        padding: 12mm;
+        margin: 0 auto;
+        background: var(--paper);
+        color: var(--ink);
+      }
+
+      .receipt-card {
+        width: 100%;
+        height: 100%;
+        border: 2px solid var(--ink);
+        padding: 8mm;
+        background: var(--paper);
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* 1. Header Row (3 Columns: 28mm / 1fr / 28mm) */
+      .card-header {
+        display: grid;
+        grid-template-columns: 28mm 1fr 28mm;
+        align-items: center;
+        gap: 4mm;
+        padding-bottom: 4mm;
+        border-bottom: 1.5px solid var(--accent);
+      }
+
+      .logo-box {
+        width: 26mm;
+        height: 26mm;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #cuLogo {
+        width: 26mm;
+        height: 26mm;
+        object-fit: contain;
+        display: block;
+      }
+
+      .logo-fallback {
+        width: 26mm;
+        height: 26mm;
+        display: none;
+      }
+
+      .logo-box.is-fallback #cuLogo {
+        display: none;
+      }
+
+      .logo-box.is-fallback .logo-fallback {
+        display: block;
+      }
+
+      .header-center {
+        text-align: center;
+      }
+
+      .uni-title {
+        margin: 0 0 1.8mm;
+        font-family: var(--font-serif);
+        font-size: 21pt;
+        line-height: 1.18;
+        font-weight: 700;
+        color: var(--accent);
+      }
+
+      .cycle-subtitle {
+        margin: 0;
+        font-family: var(--font-serif);
+        font-size: 11.2pt;
+        line-height: 1.3;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .header-spacer {
+        width: 28mm;
+        height: 1mm;
+      }
+
+      /* 2. Center Title Badge */
+      .badge-wrap {
+        margin: 4.5mm 0 3.5mm;
+        text-align: center;
+      }
+
+      .receipt-badge {
+        display: inline-block;
+        padding: 1.4mm 8.5mm;
+        border: 1.5px solid var(--accent);
+        border-radius: 999px;
+        font-family: var(--font-serif);
+        font-size: 12.5pt;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: var(--accent);
+        background: #ffffff;
+      }
+
+      /* 3. Meta Row */
+      .meta-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 2.2mm 3mm;
+        margin-bottom: 5mm;
+        border-top: 1px solid var(--border-muted);
+        border-bottom: 1px solid var(--border-muted);
+        font-size: 10.5pt;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .meta-item strong {
+        color: var(--accent);
+        font-weight: 700;
+      }
+
+      /* 4. Applicant Details (2 Columns) */
+      .applicant-grid {
+        display: grid;
+        grid-template-columns: 1.25fr 0.95fr;
+        gap: 6mm 8mm;
+        margin-bottom: 6mm;
+      }
+
+      .applicant-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 10.2pt;
+        line-height: 1.4;
+      }
+
+      .applicant-table th,
+      .applicant-table td {
+        padding: 2mm 0;
+        border-bottom: 1px dotted #64748b;
+        vertical-align: top;
+        text-align: left;
+        color: var(--ink);
+      }
+
+      .applicant-table th {
+        width: 22mm;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .applicant-table td.colon {
+        width: 4mm;
+        text-align: center;
+        font-weight: 600;
+      }
+
+      .applicant-table td.value {
+        font-weight: 500;
+      }
+
+      .applicant-table td.value-strong {
+        font-weight: 700;
+      }
+
+      /* 5. Payment Details Box */
+      .payment-box {
+        position: relative;
+        background: var(--tint-bg);
+        border: 1px solid var(--tint-border);
+        border-radius: 3px;
+        padding: 5mm;
+        margin-bottom: 8mm;
+      }
+
+      .payment-heading {
+        margin: 0 0 3.2mm;
+        padding-bottom: 1.8mm;
+        border-bottom: 1px solid var(--tint-border);
+        font-family: var(--font-serif);
+        font-size: 11.5pt;
+        font-weight: 700;
+        color: var(--accent);
+      }
+
+      .payment-meta-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 10pt;
+        line-height: 1.42;
+        margin-bottom: 4.5mm;
+      }
+
+      .payment-meta-table th,
+      .payment-meta-table td {
+        padding: 1.4mm 0;
+        text-align: left;
+        vertical-align: top;
+        color: var(--ink);
+      }
+
+      .payment-meta-table th {
+        width: 34mm;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .payment-meta-table td.colon {
+        width: 4mm;
+        text-align: center;
+        font-weight: 600;
+      }
+
+      .payment-meta-table td.value {
+        font-weight: 500;
+      }
+
+      .payment-meta-table td.value-strong {
+        font-weight: 700;
+      }
+
+      /* Fee Breakdown Mini-Table (~62% width) */
+      .fee-breakdown {
+        width: 62%;
+        min-width: 95mm;
+        margin-bottom: 3.5mm;
+      }
+
+      .fee-row {
+        display: flex;
+        align-items: baseline;
+        gap: 2mm;
+        padding: 1.2mm 0;
+        font-size: 10pt;
+        color: var(--ink);
+      }
+
+      .fee-label {
+        white-space: nowrap;
+        font-weight: 500;
+      }
+
+      .fee-dots {
+        flex: 1;
+        border-bottom: 1px dotted #64748b;
+        transform: translateY(-2px);
+      }
+
+      .fee-amount {
+        white-space: nowrap;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+
+      .fee-row-total {
+        margin-top: 1.5mm;
+        padding-top: 2.2mm;
+        border-top: 1px solid var(--ink);
+        font-size: 11.2pt;
+        font-weight: 700;
+      }
+
+      .fee-row-total .fee-label,
+      .fee-row-total .fee-amount {
+        font-weight: 700;
+        color: var(--accent);
+      }
+
+      .fee-row-total .fee-dots {
+        border-bottom-color: var(--accent);
+      }
+
+      .amount-words {
+        margin: 0;
+        padding-right: 42mm;
+        font-size: 9.5pt;
+        font-style: italic;
+        font-weight: 500;
+        color: var(--ink);
+      }
+
+      /* 6. Status Stamp (CSS only) */
+      .status-stamp {
+        position: absolute;
+        right: 6mm;
+        bottom: 5.5mm;
+        padding: 1.8mm 5.5mm;
+        border: 2.5px solid var(--accent);
+        border-radius: 3px;
+        color: var(--accent);
+        font-family: var(--font-serif);
+        font-size: 15pt;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        line-height: 1.1;
+        text-transform: uppercase;
+        transform: rotate(-8deg);
+        opacity: 0.75;
+        user-select: none;
+        background: transparent;
+      }
+
+      .status-stamp.is-danger {
+        border-color: var(--danger);
+        color: var(--danger);
+      }
+
+      /* 7. Footer Row */
+      .footer-row {
+        margin-top: auto;
+        padding-top: 6mm;
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 8mm;
+      }
+
+      .qr-column {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+      }
+
+      .qr-frame {
+        width: 32mm;
+        height: 32mm;
+        padding: 1mm;
+        border: 1px solid var(--ink);
+        background: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #qrCode {
+        width: 30mm;
+        height: 30mm;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #qrCode img,
+      #qrCode canvas {
+        width: 30mm !important;
+        height: 30mm !important;
+        display: block;
+      }
+
+      .qr-offline {
+        font-size: 7pt;
+        line-height: 1.25;
+        color: var(--ink);
+        padding: 1.5mm;
+        word-break: break-word;
+      }
+
+      .qr-caption {
+        margin: 1.6mm 0 0;
+        font-size: 8.2pt;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .signature-block {
+        width: 56mm;
+        text-align: center;
+        padding-bottom: 1mm;
+      }
+
+      .signature-line {
+        border-top: 1px solid var(--ink);
+        margin-bottom: 1.4mm;
+      }
+
+      .signature-label {
+        font-size: 9.2pt;
+        font-weight: 700;
+        color: var(--ink);
+      }
+
+      .signature-office {
+        margin-top: 0.8mm;
+        font-size: 8pt;
+        color: var(--muted);
+      }
+
+      /* 8. Bottom Computer-Generated Note */
+      .bottom-note {
+        margin: 5mm 0 0;
+        padding-top: 3mm;
+        border-top: 1px solid var(--border-muted);
+        text-align: center;
+        font-size: 8.3pt;
+        font-style: italic;
+        color: var(--muted);
+      }
+
+      @media print {
+        html,
+        body {
+          width: 210mm;
+          height: 297mm;
+          margin: 0;
+          padding: 0;
+          background: #ffffff;
+          overflow: hidden;
+        }
+
+        .no-print {
+          display: none !important;
+        }
+
+        .sheet-scroll {
+          overflow: visible;
+          padding: 0;
+          margin: 0;
+        }
+
+        .page {
+          width: 210mm;
+          height: 297mm;
+          padding: 12mm;
+          margin: 0;
+          page-break-after: avoid;
+          break-after: page;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar no-print" role="region" aria-label="Payment Receipt Controls">
+      <label class="upload-control">
+        <span class="upload-btn">Upload logo</span>
+        <input id="logoInput" type="file" accept="image/*" />
+      </label>
+      <button id="printBtn" class="print-btn" type="button">Print Receipt</button>
+    </div>
+
+    <div class="sheet-scroll">
+      <main class="page">
+        <section class="receipt-card" aria-label="Comilla University Payment Receipt">
+          <!-- 1. Header Row (3 columns: 28mm / 1fr / 28mm) -->
+          <header class="card-header">
+            <div id="logoBox" class="logo-box">
+              <img id="cuLogo" src="logo.png" alt="Comilla University logo" />
+              <svg
+                id="cuLogoFallback"
+                class="logo-fallback"
+                viewBox="0 0 100 100"
+                role="img"
+                aria-label="Comilla University circular emblem"
+              >
+                <circle cx="50" cy="50" r="46" fill="#0b5d3b" />
+                <circle cx="50" cy="50" r="40" fill="none" stroke="#ffffff" stroke-width="2" />
+                <text
+                  x="50"
+                  y="57"
+                  text-anchor="middle"
+                  fill="#ffffff"
+                  font-family="Georgia, 'Times New Roman', serif"
+                  font-size="26"
+                  font-weight="700"
+                >
+                  CoU
+                </text>
+              </svg>
+            </div>
+
+            <div class="header-center">
+              <h1 class="uni-title">Comilla University</h1>
+              <p id="cycleText" class="cycle-subtitle">Undergraduate Admission Test 2026-2027</p>
+            </div>
+
+            <div class="header-spacer" aria-hidden="true"></div>
+          </header>
+
+          <!-- 2. Center Title -->
+          <div class="badge-wrap">
+            <span class="receipt-badge">Payment Receipt</span>
+          </div>
+
+          <!-- 3. Meta Row -->
+          <div class="meta-row">
+            <span class="meta-item">
+              Receipt No : <strong id="metaReceiptNo">RCP-2026-000123</strong>
+            </span>
+            <span class="meta-item">
+              Date : <strong id="metaDate">20 December 2026</strong>
+            </span>
+          </div>
+
+          <!-- 4. Applicant Details (4 fields in 2 columns) -->
+          <div class="applicant-grid">
+            <table class="applicant-table" aria-label="Applicant Summary">
+              <tbody>
+                <tr>
+                  <th scope="row">Candidate</th>
+                  <td class="colon">:</td>
+                  <td id="fieldName" class="value value-strong">Mohammad Rahim Uddin</td>
+                </tr>
+                <tr>
+                  <th scope="row">Roll</th>
+                  <td class="colon">:</td>
+                  <td id="fieldRoll" class="value value-strong">260012345</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <table class="applicant-table" aria-label="Unit and Contact Details">
+              <tbody>
+                <tr>
+                  <th scope="row">Unit</th>
+                  <td class="colon">:</td>
+                  <td id="fieldUnit" class="value value-strong">A</td>
+                </tr>
+                <tr>
+                  <th scope="row">Mobile</th>
+                  <td class="colon">:</td>
+                  <td id="fieldMobile" class="value">01XXXXXXXXX</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 5. Payment Details Box + 6. Status Stamp -->
+          <section class="payment-box" aria-label="Payment Details">
+            <h2 class="payment-heading">Payment Details</h2>
+
+            <table class="payment-meta-table">
+              <tbody>
+                <tr>
+                  <th scope="row">Transaction ID</th>
+                  <td class="colon">:</td>
+                  <td id="fieldTxnId" class="value value-strong">TXN8F2K91LQ</td>
+                </tr>
+                <tr>
+                  <th scope="row">Payment Method</th>
+                  <td class="colon">:</td>
+                  <td id="fieldMethod" class="value">bKash</td>
+                </tr>
+                <tr>
+                  <th scope="row">Date &amp; Time</th>
+                  <td class="colon">:</td>
+                  <td id="fieldPaidAt" class="value">20 December 2026, 03:42 PM</td>
+                </tr>
+                <tr>
+                  <th scope="row">Description</th>
+                  <td class="colon">:</td>
+                  <td id="fieldDescription" class="value">Application Fee - Unit A</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div class="fee-breakdown" aria-label="Fee Breakdown">
+              <div class="fee-row">
+                <span class="fee-label">Application Fee</span>
+                <span class="fee-dots" aria-hidden="true"></span>
+                <span id="fieldFee" class="fee-amount">1,000.00</span>
+              </div>
+              <div class="fee-row">
+                <span class="fee-label">Service Charge</span>
+                <span class="fee-dots" aria-hidden="true"></span>
+                <span id="fieldServiceCharge" class="fee-amount">20.00</span>
+              </div>
+              <div class="fee-row fee-row-total">
+                <span class="fee-label">Total Paid</span>
+                <span class="fee-dots" aria-hidden="true"></span>
+                <span id="fieldTotal" class="fee-amount">BDT 1,020.00</span>
+              </div>
+            </div>
+
+            <p id="fieldAmountWords" class="amount-words">
+              In words: One Thousand Twenty Taka Only
+            </p>
+
+            <div id="statusStamp" class="status-stamp" aria-label="Payment Status">PAID</div>
+          </section>
+
+          <!-- 7. Footer Row -->
+          <div class="footer-row">
+            <div class="qr-column">
+              <div class="qr-frame">
+                <div id="qrCode" aria-label="QR code to verify payment"></div>
+              </div>
+              <p class="qr-caption">Scan to verify payment</p>
+            </div>
+
+            <div class="signature-block">
+              <div class="signature-line"></div>
+              <div class="signature-label">Authorized Signature</div>
+              <div class="signature-office">Admission Office, Comilla University</div>
+            </div>
+          </div>
+
+          <!-- 8. Bottom Note -->
+          <p class="bottom-note">
+            This is a computer-generated receipt. Keep it with your admit card. The application fee
+            is non-refundable.
+          </p>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      // Single data object: populate from backend/API or URL query params
+      const paymentReceiptData = {
+        cycle: '2026-2027',
+        receiptNo: 'RCP-2026-000123',
+        date: '20 December 2026',
+        name: 'Mohammad Rahim Uddin',
+        unit: 'A',
+        roll: '260012345',
+        mobile: '01XXXXXXXXX',
+        transactionId: 'TXN8F2K91LQ',
+        method: 'bKash',
+        paidAt: '20 December 2026, 03:42 PM',
+        description: 'Application Fee - Unit A',
+        fee: 1000,
+        serviceCharge: 20,
+        status: 'PAID',
+        logoUrl: '/assets/aistudio/cou-logo_1054cf99.png',
+      };
+
+      const elements = {
+        cycleText: document.getElementById('cycleText'),
+        metaReceiptNo: document.getElementById('metaReceiptNo'),
+        metaDate: document.getElementById('metaDate'),
+        fieldName: document.getElementById('fieldName'),
+        fieldRoll: document.getElementById('fieldRoll'),
+        fieldUnit: document.getElementById('fieldUnit'),
+        fieldMobile: document.getElementById('fieldMobile'),
+        fieldTxnId: document.getElementById('fieldTxnId'),
+        fieldMethod: document.getElementById('fieldMethod'),
+        fieldPaidAt: document.getElementById('fieldPaidAt'),
+        fieldDescription: document.getElementById('fieldDescription'),
+        fieldFee: document.getElementById('fieldFee'),
+        fieldServiceCharge: document.getElementById('fieldServiceCharge'),
+        fieldTotal: document.getElementById('fieldTotal'),
+        fieldAmountWords: document.getElementById('fieldAmountWords'),
+        statusStamp: document.getElementById('statusStamp'),
+        logoBox: document.getElementById('logoBox'),
+        cuLogo: document.getElementById('cuLogo'),
+        qrCode: document.getElementById('qrCode'),
+        logoInput: document.getElementById('logoInput'),
+        printBtn: document.getElementById('printBtn'),
+      };
+
+      function formatAmount(value) {
+        const num = Number(value);
+        const safe = Number.isFinite(num) ? num : 0;
+        return safe.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+      }
+
+      function integerToWords(n) {
+        const ones = [
+          '',
+          'One',
+          'Two',
+          'Three',
+          'Four',
+          'Five',
+          'Six',
+          'Seven',
+          'Eight',
+          'Nine',
+          'Ten',
+          'Eleven',
+          'Twelve',
+          'Thirteen',
+          'Fourteen',
+          'Fifteen',
+          'Sixteen',
+          'Seventeen',
+          'Eighteen',
+          'Nineteen',
+        ];
+        const tens = [
+          '',
+          '',
+          'Twenty',
+          'Thirty',
+          'Forty',
+          'Fifty',
+          'Sixty',
+          'Seventy',
+          'Eighty',
+          'Ninety',
+        ];
+
+        function belowThousand(num) {
+          let parts = [];
+          if (num >= 100) {
+            parts.push(ones[Math.floor(num / 100)] + ' Hundred');
+            num %= 100;
+          }
+          if (num >= 20) {
+            parts.push(tens[Math.floor(num / 10)]);
+            if (num % 10 > 0) parts.push(ones[num % 10]);
+          } else if (num > 0) {
+            parts.push(ones[num]);
+          }
+          return parts.join(' ');
+        }
+
+        if (n === 0) return 'Zero';
+        const scales = ['', 'Thousand', 'Million', 'Billion'];
+        const words = [];
+        let scaleIdx = 0;
+        let rem = Math.floor(Math.abs(n));
+
+        while (rem > 0) {
+          const chunk = rem % 1000;
+          if (chunk > 0) {
+            const chunkWords = belowThousand(chunk);
+            words.unshift(scales[scaleIdx] ? chunkWords + ' ' + scales[scaleIdx] : chunkWords);
+          }
+          rem = Math.floor(rem / 1000);
+          scaleIdx += 1;
+        }
+        return words.join(' ');
+      }
+
+      function amountToWordsBDT(total) {
+        const safe = Number.isFinite(total) && total >= 0 ? total : 0;
+        const whole = Math.floor(safe);
+        const paisa = Math.round((safe - whole) * 100);
+        if (paisa > 0) {
+          return `${integerToWords(whole)} Taka and ${integerToWords(paisa)} Paisa Only`;
+        }
+        return `${integerToWords(whole)} Taka Only`;
+      }
+
+      function applyQueryParams() {
+        const params = new URLSearchParams(window.location.search);
+        const stringKeys = [
+          'cycle',
+          'receiptNo',
+          'date',
+          'name',
+          'unit',
+          'roll',
+          'mobile',
+          'transactionId',
+          'method',
+          'paidAt',
+          'description',
+          'status',
+          'logoUrl',
+        ];
+        stringKeys.forEach((key) => {
+          const val = params.get(key);
+          if (val !== null && val.trim() !== '') {
+            paymentReceiptData[key] = val.trim();
+          }
+        });
+        ['fee', 'serviceCharge'].forEach((numKey) => {
+          const val = params.get(numKey);
+          if (val !== null && val.trim() !== '' && Number.isFinite(Number(val))) {
+            paymentReceiptData[numKey] = Number(val);
+          }
+        });
+      }
+
+      function buildQrCode(total) {
+        const container = elements.qrCode;
+        container.innerHTML = '';
+
+        const payload = JSON.stringify({
+          receiptNo: paymentReceiptData.receiptNo,
+          transactionId: paymentReceiptData.transactionId,
+          roll: paymentReceiptData.roll,
+          name: paymentReceiptData.name,
+          amount: Number(total.toFixed(2)),
+          status: paymentReceiptData.status,
+        });
+
+        if (typeof window.QRCode === 'function') {
+          new window.QRCode(container, {
+            text: payload,
+            width: 113,
+            height: 113,
+            colorDark: '#14213d',
+            colorLight: '#ffffff',
+            correctLevel: window.QRCode.CorrectLevel.M,
+          });
+        } else {
+          const msg = document.createElement('div');
+          msg.className = 'qr-offline';
+          msg.textContent = 'QR unavailable offline';
+          container.appendChild(msg);
+        }
+      }
+
+      function updateLogo(src) {
+        if (!src) {
+          elements.logoBox.classList.add('is-fallback');
+          elements.cuLogo.removeAttribute('src');
+          return;
+        }
+        elements.logoBox.classList.remove('is-fallback');
+        if (elements.cuLogo.getAttribute('src') !== src) {
+          elements.cuLogo.src = src;
+        }
+      }
+
+      function renderPaymentReceipt(patch) {
+        if (patch && typeof patch === 'object') {
+          Object.assign(paymentReceiptData, patch);
+        }
+
+        const feeNum = Number(paymentReceiptData.fee) || 0;
+        const chargeNum = Number(paymentReceiptData.serviceCharge) || 0;
+        const total = feeNum + chargeNum;
+
+        const cycleLabel = String(paymentReceiptData.cycle || '').trim();
+        elements.cycleText.textContent = cycleLabel.toLowerCase().includes('admission test')
+          ? cycleLabel
+          : `Undergraduate Admission Test ${cycleLabel}`;
+
+        elements.metaReceiptNo.textContent = paymentReceiptData.receiptNo || '—';
+        elements.metaDate.textContent = paymentReceiptData.date || '—';
+
+        elements.fieldName.textContent = paymentReceiptData.name || '—';
+        elements.fieldRoll.textContent = paymentReceiptData.roll || '—';
+        elements.fieldUnit.textContent = paymentReceiptData.unit || '—';
+        elements.fieldMobile.textContent = paymentReceiptData.mobile || '—';
+
+        elements.fieldTxnId.textContent = paymentReceiptData.transactionId || '—';
+        elements.fieldMethod.textContent = paymentReceiptData.method || '—';
+        elements.fieldPaidAt.textContent = paymentReceiptData.paidAt || '—';
+        elements.fieldDescription.textContent = paymentReceiptData.description || '—';
+
+        elements.fieldFee.textContent = formatAmount(feeNum);
+        elements.fieldServiceCharge.textContent = formatAmount(chargeNum);
+        elements.fieldTotal.textContent = `BDT ${formatAmount(total)}`;
+        elements.fieldAmountWords.textContent = `In words: ${amountToWordsBDT(total)}`;
+
+        const rawStatus = String(paymentReceiptData.status || 'PAID').trim();
+        const normalized = rawStatus.toLowerCase();
+        const isDanger = normalized === 'unpaid' || normalized === 'failed';
+        elements.statusStamp.textContent = rawStatus || 'PAID';
+        elements.statusStamp.classList.toggle('is-danger', isDanger);
+
+        updateLogo(paymentReceiptData.logoUrl);
+        buildQrCode(total);
+      }
+
+      elements.cuLogo.addEventListener('load', () => {
+        elements.logoBox.classList.remove('is-fallback');
+      });
+      elements.cuLogo.addEventListener('error', () => {
+        elements.logoBox.classList.add('is-fallback');
+      });
+
+      elements.logoInput.addEventListener('change', (event) => {
+        const file = event.target.files && event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            renderPaymentReceipt({ logoUrl: reader.result });
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+
+      elements.printBtn.addEventListener('click', () => {
+        window.print();
+      });
+
+      applyQueryParams();
+      renderPaymentReceipt();
+
+      // Expose helper for dynamic backend/API hydration
+      window.paymentReceiptData = paymentReceiptData;
+      window.renderPaymentReceipt = renderPaymentReceipt;
+    </script>
+  </body>
+</html>
