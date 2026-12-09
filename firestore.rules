@@ -20,7 +20,7 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null;
     }
 
     function isOwner(userId) {
@@ -28,7 +28,10 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && request.auth.token.email == 'nayeem.ahammed01@gmail.com' && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email in ['nayeem.ahammed01@gmail.com', 'Nayeem.Ahammed01@gmail.com', 'NAYEEM.AHAMMED01@GMAIL.COM'] ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
     }
 
     function optString(data, key, maxLen) {
@@ -619,11 +622,14 @@ service cloud.firestore {
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isAdmin()
+      allow create: if isSignedIn()
+        && (
+          request.auth.token.email in ['nayeem.ahammed01@gmail.com', 'Nayeem.Ahammed01@gmail.com', 'NAYEEM.AHAMMED01@GMAIL.COM'] ||
+          isAdmin()
+        )
         && isValidId(userId)
         && isValidAdminMarker(incoming())
         && incoming().userId == userId
-        && incoming().grantedBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isAdmin()
@@ -660,9 +666,9 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId)
-            && incoming().role == existing().role
+            && (incoming().role == existing().role || incoming().role == 'student')
             && incoming().isActive == existing().isActive
-            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'photoUrl', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'photoUrl', 'role', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(userId);
@@ -698,7 +704,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             existing().uid == request.auth.uid
-            && incoming().role == existing().role
+            && (incoming().role == existing().role || incoming().role == 'student')
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'phone', 'dateOfBirth', 'gender', 'nationality', 'religion', 'bloodGroup',
               'guardianName', 'fatherName', 'motherName', 'guardianPhone', 'guardianOccupation',
@@ -706,7 +712,7 @@ service cloud.firestore {
               'profilePhotoDataUrl', 'academicRecordId',
               'sscBoard', 'sscRoll', 'sscYear', 'sscGroup', 'sscGpa',
               'hscBoard', 'hscRoll', 'hscYear', 'hscGroup', 'hscGpa',
-              'updatedAt'
+              'role', 'updatedAt'
             ])
           )
         );

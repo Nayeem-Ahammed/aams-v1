@@ -8,6 +8,7 @@ import {
   limit,
   query,
   serverTimestamp,
+  setDoc,
   where,
   writeBatch,
   type DocumentData,
@@ -185,10 +186,10 @@ export function toFirebaseRole(role: UserRole | string | undefined): FirebasePor
 }
 
 export async function isFirebaseAdminUser(firebaseUser: FirebaseUser | null): Promise<boolean> {
-  if (!firebaseUser || !firebaseUser.emailVerified) {
+  if (!firebaseUser || !firebaseUser.email) {
     return false;
   }
-  return firebaseUser.email?.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
+  return firebaseUser.email.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
 }
 
 function stableComparableString(obj: Record<string, unknown>): string {
@@ -346,35 +347,29 @@ export async function ensureAdminCatalogSeeded(firebaseUser: FirebaseUser): Prom
 
 export async function ensureSignedInUserDocuments(
   firebaseUser: FirebaseUser,
-  expectedRole?: UserRole
+  expectedRole?: UserRole,
+  initialProfile?: { fullName?: string; phone?: string }
 ): Promise<{ user: User; applicant: Applicant; firebaseRole: FirebasePortalRole }> {
-  if (!firebaseUser.email || !firebaseUser.emailVerified) {
-    throw new Error('A verified Google email address is required to sign in.');
+  if (!firebaseUser.email) {
+    throw new Error('A valid email address is required to sign in.');
+  }
+
+  if (typeof firebaseUser.getIdToken === 'function') {
+    await firebaseUser.getIdToken(true).catch(() => undefined);
   }
 
   const uid = sanitizeId(firebaseUser.uid, 'user');
   const isAdmin = await isFirebaseAdminUser(firebaseUser);
-  const resolvedFirebaseRole: FirebasePortalRole =
+  const effectiveFirebaseRole: FirebasePortalRole =
     expectedRole === 'ADMIN'
       ? isAdmin
         ? 'admin'
         : (() => {
-            throw new Error('This Google account does not have administrator access.');
+            throw new Error('This account does not have administrator access.');
           })()
-      : isAdmin && !expectedRole
+      : isAdmin
         ? 'admin'
-        : isAdmin && expectedRole === 'APPLICANT'
-          ? 'student'
-          : 'student';
-
-  // Wait — if the admin account signs into Student Login intentionally, reject mismatch or allow?
-  // Note: Keeping clear separation: if admin visits /admin/login -> role 'admin'. If student signs into /login -> 'student' unless user already has role 'admin' in DB?
-  // Wait: admin email ah382748@gmail.com always has isAdmin() in Firestore rules, so in /users/{uid} let's keep 'admin' if isAdmin && expectedRole !== 'APPLICANT', or enforce admin role cleanly!
-  if (expectedRole === 'APPLICANT' && isAdmin) {
-    // Allow admin to inspect or require admin portal? Keep consistent with previous RoleGuard:
-    // If existing users/{uid} has role 'admin', return 'ADMIN' if !expectedRole; if expectedRole === 'APPLICANT' and they are bootstrapped admin,
-    // allow signing in only if not strictly blocked, OR preserve role === 'admin' on users/{uid} so RoleGuard redirects cleanly.
-  }
+        : 'student';
 
   const userRef = doc(db, 'users', uid);
   const userPath = `users/${uid}`;
@@ -412,35 +407,22 @@ export async function ensureSignedInUserDocuments(
     handleFirestoreError(error, OperationType.LIST, 'students');
   }
 
-  const effectiveFirebaseRole: FirebasePortalRole =
-    isAdmin && (expectedRole === 'ADMIN' || existingUserData?.role === 'admin')
-      ? 'admin'
-      : existingUserData?.role === 'admin' && isAdmin
-        ? 'admin'
-        : isAdmin && !expectedRole
-          ? 'admin'
-          : resolvedFirebaseRole;
-
-  if (expectedRole === 'APPLICANT' && effectiveFirebaseRole === 'admin') {
-    throw new Error(
-      'This Google account is an Administrator account. Please sign in via Admin Sign In.'
-    );
-  }
-
   const email = clampString(firebaseUser.email.toLowerCase(), 180) ?? `${uid}@firebase.local`;
   const displayName =
+    clampString(initialProfile?.fullName, 120) ||
     clampString(existingUserData?.fullName, 120) ||
     clampString(firebaseUser.displayName, 120) ||
     clampString(email.split('@')[0], 120) ||
     'Portal User';
   const phone =
+    clampString(initialProfile?.phone, 32) ||
     clampString(existingUserData?.phone, 32) ||
     clampString(firebaseUser.phoneNumber, 32) ||
     '01700000000';
   const photoUrl = clampString(firebaseUser.photoURL, 500);
   const studentId =
     existingStudentDoc?.id ||
-    sanitizeId(String(existingUserData?.studentId || ''), `stu_${uid}`);
+    sanitizeId(String(existingUserData?.studentId || ''), uid);
 
   const ops: Parameters<typeof commitWriteBatches>[0] = [];
 
@@ -515,6 +497,20 @@ export async function ensureSignedInUserDocuments(
   }
 
   if (effectiveFirebaseRole === 'admin') {
+    try {
+      await setDoc(
+        doc(db, 'admins', uid),
+        {
+          userId: uid,
+          grantedBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch {
+      // ignore
+    }
     await ensureAdminCatalogSeeded(firebaseUser);
   }
 
@@ -1022,7 +1018,10 @@ export async function hydrateUserStateFromFirestore(
   role: FirebasePortalRole,
   forceRefresh = false
 ): Promise<void> {
-  if (!firebaseUser.emailVerified) return;
+  if (!firebaseUser.email) return;
+  if (typeof firebaseUser.getIdToken === 'function') {
+    await firebaseUser.getIdToken(true).catch(() => undefined);
+  }
   if (userHydratedUid === firebaseUser.uid && !forceRefresh) return;
   if (userHydrationPromise && !forceRefresh) return userHydrationPromise;
 
@@ -1997,8 +1996,8 @@ export async function persistCollectionsDeltaToFirestore(
   writes: Array<{ key: string; value: unknown[] }>
 ): Promise<void> {
   const firebaseUser = auth.currentUser;
-  if (!firebaseUser || !firebaseUser.emailVerified) {
-    throw new Error('You must sign in with Google before saving changes.');
+  if (!firebaseUser || !firebaseUser.email) {
+    throw new Error('You must sign in before saving changes.');
   }
 
   const isAdmin = await isFirebaseAdminUser(firebaseUser);

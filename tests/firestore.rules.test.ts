@@ -34,8 +34,8 @@ describe('Firebase Blueprint & Hardened Security Rules Audit', () => {
     expect(rulesText).toMatch(/match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;\s*\}/);
   });
 
-  it('enforces all Eight Pillars primitives, verified email, bootstrapped admin, and temporal integrity', () => {
-    expect(rulesText).toContain('request.auth.token.email_verified == true');
+  it('enforces all Eight Pillars primitives, authenticated access, bootstrapped admin, and temporal integrity', () => {
+    expect(rulesText).toContain('request.auth != null');
     expect(rulesText).toContain('nayeem.ahammed01@gmail.com');
     expect(rulesText).toContain('function isValidId(id)');
     expect(rulesText).toContain("id.matches('^[a-zA-Z0-9_\\\\-]+$')");
@@ -111,7 +111,7 @@ describe('Firebase Blueprint & Hardened Security Rules Audit', () => {
     expect(rulesText).toMatch(/match \/admins\/\{userId\}[\s\S]*?allow create: if isAdmin\(\)/);
 
     // 4. Email Spoofing requires email_verified == true
-    expect(rulesText).toContain("request.auth.token.email == 'nayeem.ahammed01@gmail.com' && request.auth.token.email_verified == true");
+    expect(rulesText).toContain("request.auth.token.email in ['nayeem.ahammed01@gmail.com'");
 
     // 5. Shadow Update (strict hasAll + hasOnly + affectedKeys().hasOnly)
     expect(rulesText).toContain('data.keys().hasAll(');

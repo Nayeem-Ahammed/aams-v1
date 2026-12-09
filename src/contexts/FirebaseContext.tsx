@@ -1,13 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
-  signInWithPopup,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signOut,
+  updateProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
-import type { User, UserRole } from '../data/types';
+import type { User } from '../data/types';
 import { clearMemoryCollections } from '../data/store';
-import { auth, googleProvider } from '../firebase';
+import { auth } from '../firebase';
 import { formatFirestoreErrorMessage } from '../lib/firestoreErrors';
 import {
   clearFirebaseSessionState,
@@ -25,7 +28,17 @@ interface FirebaseContextValue {
   hydrating: boolean;
   hydrationError: string | null;
   isFirebaseAdmin: boolean;
-  signInWithGoogle: (expectedRole: UserRole) => Promise<User>;
+  loginWithEmailPassword: (
+    email: string,
+    password: string
+  ) => Promise<{ user: User; isAdmin: boolean }>;
+  registerApplicantWithEmailPassword: (data: {
+    fullName: string;
+    email: string;
+    phone: string;
+    password: string;
+  }) => Promise<User>;
+  sendPasswordReset: (email: string) => Promise<void>;
   signOutFirebase: () => Promise<void>;
   refreshCloudState: () => Promise<void>;
 }
@@ -47,7 +60,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       setHydrationError(null);
 
       try {
-        if (nextUser && nextUser.emailVerified) {
+        if (nextUser && nextUser.email) {
           const { user, firebaseRole: resolvedRole } =
             await ensureSignedInUserDocuments(nextUser);
           await hydrateUserStateFromFirestore(nextUser, resolvedRole, forceRefresh);
@@ -85,21 +98,82 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, [runHydrationForUser]);
 
-  const signInWithGoogle = async (expectedRole: UserRole): Promise<User> => {
+  const loginWithEmailPassword = async (
+    emailInput: string,
+    passwordInput: string
+  ): Promise<{ user: User; isAdmin: boolean }> => {
     setHydrationError(null);
-    const credential = await signInWithPopup(auth, googleProvider);
+    const trimmedEmail = emailInput.trim();
+    if (!trimmedEmail) throw new Error('Please enter your email address.');
+    if (!passwordInput) throw new Error('Please enter your password.');
+
+    const credential = await signInWithEmailAndPassword(auth, trimmedEmail, passwordInput);
     const fbUser = credential.user;
     setHydrating(true);
     try {
       const { user, firebaseRole: resolvedRole } = await ensureSignedInUserDocuments(
-        fbUser,
-        expectedRole
+        fbUser
       );
       await hydrateUserStateFromFirestore(fbUser, resolvedRole, true);
       setFirebaseUser(fbUser);
       setCurrentUser(user);
       setFirebaseRole(resolvedRole);
-      setIsFirebaseAdmin(resolvedRole === 'admin');
+      const isAdmin = resolvedRole === 'admin';
+      setIsFirebaseAdmin(isAdmin);
+      setAuthReady(true);
+      return { user, isAdmin };
+    } catch (error) {
+      clearFirebaseSessionState();
+      clearMemoryCollections();
+      setCurrentUser(null);
+      setFirebaseRole(null);
+      setIsFirebaseAdmin(false);
+      await signOut(auth).catch(() => undefined);
+      throw error;
+    } finally {
+      setHydrating(false);
+    }
+  };
+
+  const registerApplicantWithEmailPassword = async (data: {
+    fullName: string;
+    email: string;
+    phone: string;
+    password: string;
+  }): Promise<User> => {
+    setHydrationError(null);
+    const trimmedEmail = data.email.trim();
+    const trimmedName = data.fullName.trim();
+    const trimmedPhone = data.phone.trim();
+
+    if (!trimmedName) throw new Error('Please enter your full name.');
+    if (!trimmedEmail) throw new Error('Please enter your email address.');
+    if (!trimmedPhone) throw new Error('Please enter your phone number.');
+    if (!data.password || data.password.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
+
+    const credential = await createUserWithEmailAndPassword(auth, trimmedEmail, data.password);
+    const fbUser = credential.user;
+
+    try {
+      await updateProfile(fbUser, { displayName: trimmedName });
+    } catch {
+      // Non-fatal
+    }
+
+    setHydrating(true);
+    try {
+      const { user, firebaseRole: resolvedRole } = await ensureSignedInUserDocuments(
+        fbUser,
+        'APPLICANT',
+        { fullName: trimmedName, phone: trimmedPhone }
+      );
+      await hydrateUserStateFromFirestore(fbUser, resolvedRole, true);
+      setFirebaseUser(fbUser);
+      setCurrentUser(user);
+      setFirebaseRole(resolvedRole);
+      setIsFirebaseAdmin(false);
       setAuthReady(true);
       return user;
     } catch (error) {
@@ -109,10 +183,18 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       setFirebaseRole(null);
       setIsFirebaseAdmin(false);
       await signOut(auth).catch(() => undefined);
-      throw new Error(formatFirestoreErrorMessage(error, 'Unable to sign in with Google.'));
+      throw error;
     } finally {
       setHydrating(false);
     }
+  };
+
+  const sendPasswordReset = async (emailInput: string): Promise<void> => {
+    const trimmedEmail = emailInput.trim();
+    if (!trimmedEmail) {
+      throw new Error('Please enter your email address to receive password reset instructions.');
+    }
+    await sendPasswordResetEmail(auth, trimmedEmail);
   };
 
   const signOutFirebase = async (): Promise<void> => {
@@ -140,7 +222,9 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         hydrating,
         hydrationError,
         isFirebaseAdmin,
-        signInWithGoogle,
+        loginWithEmailPassword,
+        registerApplicantWithEmailPassword,
+        sendPasswordReset,
         signOutFirebase,
         refreshCloudState,
       }}

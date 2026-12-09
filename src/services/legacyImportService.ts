@@ -351,8 +351,8 @@ export const legacyImportService = {
 
   async importLegacyDataToFirestore(storage?: StorageReader | null): Promise<LegacyImportResult> {
     const firebaseUser = auth.currentUser;
-    if (!firebaseUser || !firebaseUser.emailVerified) {
-      throw new Error('Sign in with an administrator Google account before importing data.');
+    if (!firebaseUser || !firebaseUser.email) {
+      throw new Error('Sign in with an administrator account before importing data.');
     }
 
     const admin = await isFirebaseAdminUser(firebaseUser);

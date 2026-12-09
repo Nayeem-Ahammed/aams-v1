@@ -99,7 +99,7 @@ export const authService = {
     }
 
     if (!isInTestLocalMode()) {
-      throw new Error('Please use Continue with Google to register or sign in.');
+      throw new Error('Please use the email and password form to register or sign in.');
     }
 
     initializeSeedData();
@@ -173,7 +173,7 @@ export const authService = {
     }
 
     if (!isInTestLocalMode()) {
-      throw new Error('Please use Continue with Google to sign in.');
+      throw new Error('Please use the email and password form to sign in.');
     }
 
     initializeSeedData();

@@ -529,6 +529,12 @@ describe('Step B7: Exam Centers/Rooms, Admit Cards, Seat Allocation & Publish Fl
       .set('X-CSRF-Token', admin.csrfToken);
     expect(delAssigned.status).toBe(409);
 
+    // Clear any unpublished Unit B seats if Unit B held tinyRoomId during race
+    const bSeats = (await repos.seatPlans.list()).filter((s) => s.programId === 'prog_unit_b');
+    for (const bSeat of bSeats) {
+      await repos.seatPlans.remove(bSeat.id);
+    }
+
     // Re-allocate unpublished Unit A across [tinyRoomId, room2Id] -> AuditLog REALLOCATE_SEAT_PLAN
     const reallocRes = await admin.agent
       .post('/api/admin/seat-plans/prog_unit_a/allocate')
