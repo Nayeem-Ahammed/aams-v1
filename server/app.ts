@@ -34,10 +34,23 @@ export function createApp(options: CreateAppOptions = {}): Express {
   // Required behind Cloud Run / AI Studio TLS proxy for accurate req.secure & IPs
   app.set('trust proxy', 1);
 
-  // Relax CSP in dev for Vite inline scripts, and avoid X-Frame-Options blocking AI Studio preview iframe
+  // Relax CSP in dev for Vite inline scripts, and allow /admit-card.html assets in production
   app.use(
     helmet({
-      contentSecurityPolicy: isDev ? false : undefined,
+      contentSecurityPolicy: isDev
+        ? false
+        : {
+            directives: {
+              defaultSrc: ["'self'"],
+              scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdnjs.cloudflare.com'],
+              styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+              fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+              imgSrc: ["'self'", 'data:', 'blob:'],
+              connectSrc: ["'self'"],
+              objectSrc: ["'none'"],
+              frameAncestors: ["'self'", 'https:'],
+            },
+          },
       xFrameOptions: false,
     })
   );

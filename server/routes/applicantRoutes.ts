@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { Applicant, ApplicationFormData } from '../../src/data/types.ts';
+import type { Applicant, ApplicationFormData, User } from '../../src/data/types.ts';
 import {
   QUOTA_OPTIONS,
   validateDateOfBirth,
+  validateFullName,
   validateGuardianPhone,
   validateTextLength,
 } from '../../src/services/validators.ts';
@@ -76,8 +77,13 @@ const saveDraftFormSchema = z
 
 const emptySubmitSchema = z.object({}).strict().optional().default({});
 
+const PROFILE_PHOTO_DATA_URL_REGEX = /^data:image\/(jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/;
+const MAX_PROFILE_PHOTO_DATA_URL_LENGTH = 350_000;
+
 const updateProfileSchema = z
   .object({
+    fullName: z.string().optional(),
+    profilePhotoDataUrl: z.string().optional(),
     dateOfBirth: z.string().optional(),
     gender: z.string().optional(),
     nationality: z.string().optional(),
@@ -95,6 +101,22 @@ const updateProfileSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
+    if (data.fullName !== undefined) {
+      const err = validateFullName(data.fullName);
+      if (err) ctx.addIssue({ code: 'custom', path: ['fullName'], message: err });
+    }
+    if (data.profilePhotoDataUrl !== undefined && data.profilePhotoDataUrl !== '') {
+      if (
+        data.profilePhotoDataUrl.length > MAX_PROFILE_PHOTO_DATA_URL_LENGTH ||
+        !PROFILE_PHOTO_DATA_URL_REGEX.test(data.profilePhotoDataUrl)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['profilePhotoDataUrl'],
+          message: 'Profile photo must be a valid JPEG or PNG image under 250 KB.',
+        });
+      }
+    }
     if (data.dateOfBirth !== undefined) {
       const err = validateDateOfBirth(data.dateOfBirth);
       if (err) ctx.addIssue({ code: 'custom', path: ['dateOfBirth'], message: err });
@@ -195,18 +217,36 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
   router.put('/profile', validateBody(updateProfileSchema), async (req, res, next) => {
     try {
       const applicantId = req.user?.applicantId;
-      if (!applicantId) {
+      const userId = req.user?.id;
+      if (!applicantId || !userId || !req.currentUser) {
         throw notFound('Applicant profile not found.');
       }
 
       const data = req.body as z.infer<typeof updateProfileSchema>;
+
+      let updatedUser = req.currentUser;
+      if (data.fullName !== undefined) {
+        const trimmedName = data.fullName.trim();
+        updatedUser = await repos.users.update(userId, (existing: User) => ({
+          ...existing,
+          fullName: trimmedName,
+        }));
+      }
+
       const updated = await repos.applicants.update(applicantId, (existing: Applicant) => {
         const presentAddress = data.presentAddress ?? existing.presentAddress;
         const sameAsPresentAddress =
           data.sameAsPresentAddress ?? existing.sameAsPresentAddress;
+        const nextProfilePhoto =
+          data.profilePhotoDataUrl === undefined
+            ? existing.profilePhotoDataUrl
+            : data.profilePhotoDataUrl === ''
+              ? undefined
+              : data.profilePhotoDataUrl;
 
         return {
           ...existing,
+          profilePhotoDataUrl: nextProfilePhoto,
           dateOfBirth: data.dateOfBirth ?? existing.dateOfBirth,
           gender: data.gender ?? existing.gender,
           nationality: data.nationality ?? existing.nationality,
@@ -229,7 +269,7 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
         };
       });
 
-      res.json({ applicant: updated });
+      res.json({ user: toPublicUser(updatedUser), applicant: updated });
     } catch (error) {
       next(error);
     }

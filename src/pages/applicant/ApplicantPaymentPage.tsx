@@ -52,6 +52,7 @@ export function ApplicantPaymentPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<PaymentSummary | null>(null);
+  const [applicantPhone, setApplicantPhone] = useState<string>('');
 
   const [selectedMethod, setSelectedMethod] = useState<string>(SIMULATED_PAYMENT_METHODS[0]);
   // DEV-ONLY: Simulator outcome toggle for Phase 1 payment prototype.
@@ -93,6 +94,7 @@ export function ApplicantPaymentPage() {
 
       const applicant = await applicantProfileService.getApplicantByUserId(currentUser.id);
       if (!mountedRef.current) return;
+      setApplicantPhone(currentUser.phone || applicant?.guardianPhone || '');
       if (!applicant) {
         setSummary(null);
         setLoading(false);
@@ -686,6 +688,36 @@ export function ApplicantPaymentPage() {
             >
               Close
             </Button>
+            {receipt && !receiptLoading && (
+              <a
+                href={`/payment-receipt.html?${new URLSearchParams({
+                  cycle: summary.cycle.name,
+                  receiptNo: receipt.invoiceNo,
+                  date: new Date(receipt.paidAt).toLocaleDateString('en-US', {
+                    day: '2-digit',
+                    month: 'long',
+                    year: 'numeric',
+                  }),
+                  name: receipt.applicantName,
+                  unit: receipt.unitCode,
+                  roll: receipt.applicationNo,
+                  mobile: applicantPhone || '—',
+                  transactionId: receipt.transactionId,
+                  method: receipt.method,
+                  paidAt: formatDateTime(receipt.paidAt),
+                  description: `Application Fee - Unit ${receipt.unitCode}`,
+                  fee: String(receipt.amount),
+                  serviceCharge: '0',
+                  status: receipt.status,
+                }).toString()}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[40px] w-full sm:w-auto items-center justify-center gap-2 rounded-[4px] border border-cou-border bg-white px-4 py-2 text-sm font-semibold text-cou-text-main hover:bg-cou-bg-muted"
+              >
+                <Receipt className="h-4 w-4 text-cou-blue" aria-hidden="true" />
+                <span>A4 Print Sheet</span>
+              </a>
+            )}
             <Button
               type="button"
               variant="primary-blue"

@@ -15,6 +15,11 @@ export interface ApplicantProfileView {
   applicant: Applicant;
 }
 
+export interface ProfileUpdateInput extends Partial<ApplicationFormData> {
+  fullName?: string;
+  profilePhotoDataUrl?: string;
+}
+
 export const applicantProfileService = {
   async getApplicantByUserId(userId: string): Promise<Applicant | null> {
     if (isApiMode()) {
@@ -62,15 +67,85 @@ export const applicantProfileService = {
     return { user, applicant };
   },
 
-  async saveMyProfile(
+  async saveAccountIdentity(
     applicantId: string,
-    data: Partial<ApplicationFormData>
-  ): Promise<Applicant> {
+    data: { fullName?: string; profilePhotoDataUrl?: string }
+  ): Promise<ApplicantProfileView> {
     if (isApiMode()) {
-      const res = await apiRequest<{ applicant: Applicant }>('/api/applicant/profile', {
-        method: 'PUT',
-        body: JSON.stringify(data),
-      });
+      const res = await apiRequest<{ user: PublicUser; applicant: Applicant }>(
+        '/api/applicant/profile',
+        {
+          method: 'PUT',
+          body: JSON.stringify(data),
+        }
+      );
+      return {
+        user: res.user as User,
+        applicant: res.applicant,
+      };
+    }
+
+    initializeSeedData();
+    await simulatedDelay(90);
+    assertApplicantOwnership(applicantId);
+
+    const applicants = getCollection<Applicant>(AAMS_STORAGE_KEYS.APPLICANTS);
+    const existing = applicants.find((a) => a.id === applicantId);
+    if (!existing) {
+      throw new Error('Applicant profile not found.');
+    }
+
+    const users = getCollection<User>(AAMS_STORAGE_KEYS.USERS);
+    const existingUser = users.find((u) => u.id === existing.userId);
+    if (!existingUser) {
+      throw new Error('User account not found.');
+    }
+
+    let updatedUser = existingUser;
+    if (data.fullName !== undefined) {
+      const trimmedName = data.fullName.trim();
+      if (trimmedName.length < 3) {
+        throw new Error('Full name must be at least 3 characters.');
+      }
+      if (trimmedName.length > 100) {
+        throw new Error('Full name cannot exceed 100 characters.');
+      }
+      updatedUser = { ...existingUser, fullName: trimmedName };
+      setCollection(
+        AAMS_STORAGE_KEYS.USERS,
+        users.map((u) => (u.id === updatedUser.id ? updatedUser : u))
+      );
+    }
+
+    const nextPhoto =
+      data.profilePhotoDataUrl === undefined
+        ? existing.profilePhotoDataUrl
+        : data.profilePhotoDataUrl === ''
+          ? undefined
+          : data.profilePhotoDataUrl;
+
+    const updatedApplicant: Applicant = {
+      ...existing,
+      profilePhotoDataUrl: nextPhoto,
+    };
+
+    setCollection(
+      AAMS_STORAGE_KEYS.APPLICANTS,
+      applicants.map((a) => (a.id === applicantId ? updatedApplicant : a))
+    );
+
+    return { user: updatedUser, applicant: updatedApplicant };
+  },
+
+  async saveMyProfile(applicantId: string, data: ProfileUpdateInput): Promise<Applicant> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ user?: PublicUser; applicant: Applicant }>(
+        '/api/applicant/profile',
+        {
+          method: 'PUT',
+          body: JSON.stringify(data),
+        }
+      );
       return res.applicant;
     }
 
@@ -84,8 +159,28 @@ export const applicantProfileService = {
       throw new Error('Applicant profile not found.');
     }
 
+    if (data.fullName !== undefined) {
+      const trimmedName = data.fullName.trim();
+      if (trimmedName.length < 3 || trimmedName.length > 100) {
+        throw new Error('Full name must be between 3 and 100 characters.');
+      }
+      const users = getCollection<User>(AAMS_STORAGE_KEYS.USERS);
+      setCollection(
+        AAMS_STORAGE_KEYS.USERS,
+        users.map((u) => (u.id === existing.userId ? { ...u, fullName: trimmedName } : u))
+      );
+    }
+
+    const nextPhoto =
+      data.profilePhotoDataUrl === undefined
+        ? existing.profilePhotoDataUrl
+        : data.profilePhotoDataUrl === ''
+          ? undefined
+          : data.profilePhotoDataUrl;
+
     const updated: Applicant = {
       ...existing,
+      profilePhotoDataUrl: nextPhoto,
       dateOfBirth: data.dateOfBirth ?? existing.dateOfBirth,
       gender: data.gender ?? existing.gender,
       nationality: data.nationality ?? existing.nationality,

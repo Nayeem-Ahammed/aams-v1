@@ -117,6 +117,21 @@ describe('Public Header Update', () => {
     expect(headerSlice).toContain('Undergraduate Admission 2026-2027');
     expect(headerSlice).toContain('href="/applicant/dashboard"');
     expect(html).not.toContain('Admission Portal');
+
+    const sidebarStart = html.indexOf('<nav aria-label="Applicant sidebar navigation"');
+    const sidebarEnd = html.indexOf('</nav>', sidebarStart);
+    const sidebarSlice = html.slice(sidebarStart, sidebarEnd);
+
+    expect(sidebarSlice).toContain('Dashboard');
+    expect(sidebarSlice).not.toContain('My Profile');
+    expect(sidebarSlice).toContain('Eligibility');
+    expect(sidebarSlice).toContain('Application');
+    expect(sidebarSlice).toContain('Documents');
+    expect(sidebarSlice).toContain('Payment');
+    expect(sidebarSlice).toContain('Application Status');
+    expect(sidebarSlice).toContain('Admit Card');
+    expect(sidebarSlice).toContain('Seat Plan');
+    expect(sidebarSlice).toContain('Result');
   });
 
   it('renders the Comilla University brand header linking to /admin/dashboard when logged in as Admin', () => {
