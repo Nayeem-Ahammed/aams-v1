@@ -66,6 +66,104 @@ async function deleteUploadFileQuietly(uploadDir: string, storageKey?: string): 
   }
 }
 
+function isReusableProfileDocument(doc: StoredDocument): boolean {
+  if (isDocumentFailedStatus(doc.verificationStatus)) return false;
+  if (doc.docType === 'PHOTO' && doc.humanPresencePassed === false) return false;
+  return true;
+}
+
+export async function autoAttachSavedDocumentsOnServer(
+  repos: ServerRepositories,
+  appEnv: AppEnv,
+  app: Application
+): Promise<StoredDocument[]> {
+  const existingDocs = await repos.documents.find((d) => d.applicationId === app.id);
+  if (app.status !== 'SUBMITTED' || app.documentsAutoAttached) {
+    return existingDocs;
+  }
+
+  const allApplicantDocs = await repos.documents.find((d) => d.applicantId === app.applicantId);
+  const candidates = allApplicantDocs
+    .filter((d) => d.applicationId !== app.id && isReusableProfileDocument(d))
+    .sort((a, b) => {
+      const aVerified = a.verificationStatus === 'VERIFIED' ? 1 : 0;
+      const bVerified = b.verificationStatus === 'VERIFIED' ? 1 : 0;
+      if (aVerified !== bVerified) return bVerified - aVerified;
+      return b.uploadedAt.localeCompare(a.uploadedAt);
+    });
+
+  if (candidates.length === 0) {
+    return existingDocs;
+  }
+
+  await ensureDir(appEnv.UPLOAD_DIR);
+  const now = new Date().toISOString();
+  const usedHashes = new Set(
+    existingDocs.map((d) => d.fileHash).filter((h): h is string => Boolean(h))
+  );
+  const insertedDocs: StoredDocument[] = [];
+
+  for (const docType of REQUIRED_DOCUMENT_TYPES) {
+    if (existingDocs.some((d) => d.docType === docType)) {
+      continue;
+    }
+
+    const matchingCandidates = candidates.filter(
+      (d) => d.docType === docType && (!d.fileHash || !usedHashes.has(d.fileHash))
+    );
+    for (const source of matchingCandidates) {
+      try {
+        const sourcePath = resolveSafeUploadPath(appEnv.UPLOAD_DIR, source.storageKey);
+        if (!(await fileExists(sourcePath))) {
+          continue;
+        }
+        const ext = path.extname(source.storageKey || source.fileName) || '.png';
+        const clonedStorageKey = `${crypto.randomUUID()}${ext}`;
+        const destPath = resolveSafeUploadPath(appEnv.UPLOAD_DIR, clonedStorageKey);
+        const bytes = await fs.readFile(sourcePath);
+        await atomicWriteFile(destPath, bytes);
+
+        if (source.fileHash) {
+          usedHashes.add(source.fileHash);
+        }
+
+        const clonedDoc: StoredDocument = {
+          id: `doc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+          applicationId: app.id,
+          applicantId: app.applicantId,
+          docType,
+          fileName: source.fileName,
+          mimeType: source.mimeType,
+          sizeBytes: source.sizeBytes,
+          fileHash: source.fileHash,
+          width: source.width,
+          height: source.height,
+          humanPresencePassed: source.humanPresencePassed,
+          reusedFromProfile: true,
+          verificationStatus: 'PENDING',
+          verificationNote:
+            'Auto-attached from saved profile documents. Review or replace before submitting verification.',
+          uploadedAt: now,
+          storageKey: clonedStorageKey,
+        };
+        await repos.documents.insert(clonedDoc);
+        insertedDocs.push(clonedDoc);
+        break;
+      } catch {
+        // Skip corrupted/missing source file candidate and try next candidate if any
+      }
+    }
+  }
+
+  if (insertedDocs.length > 0) {
+    await repos.applications.update(app.id, {
+      documentsAutoAttached: true,
+    });
+  }
+
+  return [...existingDocs, ...insertedDocs];
+}
+
 export interface ServerVerificationResult {
   application: Application;
   documents: Document[];
@@ -80,7 +178,8 @@ export const serverDocumentService = {
   async getApplicationDocuments(
     repos: ServerRepositories,
     applicationId: string,
-    actor: AuthenticatedRequestUser
+    actor: AuthenticatedRequestUser,
+    appEnv?: AppEnv
   ): Promise<{ documents: Document[]; checklist: DocumentChecklistItem[] }> {
     const app = await repos.applications.getById(applicationId);
     if (!app) {
@@ -91,7 +190,14 @@ export const serverDocumentService = {
       throw forbidden('Access denied: you do not have permission to view these documents.');
     }
 
-    const storedDocs = await repos.documents.find((d) => d.applicationId === applicationId);
+    const storedDocs =
+      app.status === 'SUBMITTED' && !app.documentsAutoAttached && appEnv
+        ? await withTransactionLock(`documents:application:${applicationId}`, async () => {
+            const freshApp = await repos.applications.getById(applicationId);
+            if (!freshApp) return [];
+            return autoAttachSavedDocumentsOnServer(repos, appEnv, freshApp);
+          })
+        : await repos.documents.find((d) => d.applicationId === applicationId);
     const documents = storedDocs.map(toPublicDocument);
 
     const checklist: DocumentChecklistItem[] = REQUIRED_DOCUMENT_TYPES.map((docType) => {
@@ -103,6 +209,7 @@ export const serverDocumentService = {
         requirementSummary: rule.requirementSummary,
         status: toChecklistStatus(doc?.verificationStatus),
         document: doc,
+        reusedFromProfile: doc?.reusedFromProfile,
         fileName: doc?.fileName,
         sizeBytes: doc?.sizeBytes,
         mimeType: doc?.mimeType,
@@ -284,6 +391,7 @@ export const serverDocumentService = {
               width: validated.width,
               height: validated.height,
               humanPresencePassed,
+              reusedFromProfile: false,
               verificationStatus: postVerifiedNow ? 'VERIFIED' : 'PENDING',
               verificationNote: postVerifiedNow
                 ? docType === 'PHOTO'
@@ -306,6 +414,7 @@ export const serverDocumentService = {
 
             let nextApp: Application = {
               ...app,
+              documentsAutoAttached: app.documentsAutoAttached ?? true,
               updatedAt: now,
             };
 
@@ -428,6 +537,9 @@ export const serverDocumentService = {
       }
 
       await repos.documents.remove(target.id);
+      if (!app.documentsAutoAttached) {
+        await repos.applications.update(app.id, { documentsAutoAttached: true });
+      }
       await deleteUploadFileQuietly(appEnv.UPLOAD_DIR, target.storageKey);
     });
   },
@@ -466,25 +578,30 @@ export const serverDocumentService = {
   async verifyApplicationDocuments(
     repos: ServerRepositories,
     applicationId: string,
-    actor: AuthenticatedRequestUser
+    actor: AuthenticatedRequestUser,
+    appEnv?: AppEnv
   ): Promise<ServerVerificationResult> {
     if (actor.role !== 'APPLICANT' || !actor.applicantId) {
       throw forbidden('Only the owning applicant can submit documents for verification.');
     }
 
     return withTransactionLock(`documents:application:${applicationId}`, async () => {
-      const app = await repos.applications.getById(applicationId);
-      if (!app) {
+      const initialApp = await repos.applications.getById(applicationId);
+      if (!initialApp) {
         throw notFound('Application not found.');
       }
-      if (app.applicantId !== actor.applicantId) {
+      if (initialApp.applicantId !== actor.applicantId) {
         throw forbidden('Access denied: you can only verify your own application documents.');
       }
-      if (app.status === 'DRAFT') {
+      if (initialApp.status === 'DRAFT') {
         throw conflict('Please submit your application before running document verification.');
       }
 
-      const appDocs = await repos.documents.find((d) => d.applicationId === applicationId);
+      const appDocs =
+        initialApp.status === 'SUBMITTED' && !initialApp.documentsAutoAttached && appEnv
+          ? await autoAttachSavedDocumentsOnServer(repos, appEnv, initialApp)
+          : await repos.documents.find((d) => d.applicationId === applicationId);
+      const app = (await repos.applications.getById(applicationId)) ?? initialApp;
 
       // Idempotent return once verified or in later stage
       if (isDocumentPostVerificationStage(app.status) || !isDocumentUploadAllowed(app.status)) {

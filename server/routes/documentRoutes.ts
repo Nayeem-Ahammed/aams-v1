@@ -65,7 +65,8 @@ export function createDocumentRouter(repos: ServerRepositories, appEnv: AppEnv):
       const data = await serverDocumentService.getApplicationDocuments(
         repos,
         String(req.params.id),
-        req.user!
+        req.user!,
+        appEnv
       );
       res.json(data);
     } catch (error) {
@@ -83,7 +84,8 @@ export function createDocumentRouter(repos: ServerRepositories, appEnv: AppEnv):
         const result = await serverDocumentService.verifyApplicationDocuments(
           repos,
           String(req.params.id),
-          req.user!
+          req.user!,
+          appEnv
         );
         res.json(result);
       } catch (error) {

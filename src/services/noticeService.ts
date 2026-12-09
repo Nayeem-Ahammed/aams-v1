@@ -2,12 +2,10 @@ import { isApiMode } from '../config/dataSource';
 import type { AuditLog, Notice, User } from '../data/types';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
+  ensurePublicCatalogLoaded,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import { apiRequest } from '../lib/apiClient';
@@ -23,24 +21,6 @@ export interface SaveNoticeInput {
   attachmentFileName?: string;
   attachmentSizeBytes?: number;
   isActive: boolean;
-}
-
-function commitNoticeAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-  try {
-    writes.forEach(({ key, value }) => setCollection(key, value));
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 function validateNoticeInput(input: SaveNoticeInput): void {
@@ -71,6 +51,7 @@ export const noticeService = {
     }
 
     initializeSeedData();
+    await ensurePublicCatalogLoaded();
     await simulatedDelay();
     const notices = getCollection<Notice>(AAMS_STORAGE_KEYS.NOTICES);
     const activeOnly = notices.filter((n) => n.isActive !== false);
@@ -80,7 +61,6 @@ export const noticeService = {
     return [...filtered].sort((a, b) => b.publishedDate.localeCompare(a.publishedDate));
   },
 
-  // Admin notice routes stay on localStorage until Step B9.
   async listAdminNotices(): Promise<Notice[]> {
     initializeSeedData();
     await simulatedDelay(70);
@@ -131,7 +111,7 @@ export const noticeService = {
       createdAt: now,
     };
 
-    commitNoticeAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.NOTICES, value: [created, ...notices] },
       { key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [auditEntry, ...auditLogs] },
     ]);
@@ -188,7 +168,7 @@ export const noticeService = {
       createdAt: new Date().toISOString(),
     };
 
-    commitNoticeAtomically([
+    await commitCollectionsAtomically([
       {
         key: AAMS_STORAGE_KEYS.NOTICES,
         value: notices.map((n) => (n.id === noticeId ? updated : n)),
@@ -234,7 +214,7 @@ export const noticeService = {
       createdAt: new Date().toISOString(),
     };
 
-    commitNoticeAtomically([
+    await commitCollectionsAtomically([
       {
         key: AAMS_STORAGE_KEYS.NOTICES,
         value: notices.map((n) => (n.id === noticeId ? updated : n)),
@@ -275,7 +255,7 @@ export const noticeService = {
       createdAt: new Date().toISOString(),
     };
 
-    commitNoticeAtomically([
+    await commitCollectionsAtomically([
       {
         key: AAMS_STORAGE_KEYS.NOTICES,
         value: notices.filter((n) => n.id !== noticeId),

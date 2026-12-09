@@ -4,25 +4,35 @@ import {
   getCollection,
   getStorageItem,
   initializeSeedData,
+  isInTestLocalMode,
   removeStorageItem,
   setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import type { PublicUser, User, UserRole } from '../data/types';
 import { apiRequest } from '../lib/apiClient';
+import {
+  clearFirebaseSessionState,
+  getActiveMemoryUser,
+} from './firestoreRepository';
 
 export interface SessionData {
   userId: string;
   role: UserRole;
 }
 
-// DEV-ONLY: Local session helper for Phase 1 local mode; in api mode sessions use HttpOnly cookies via /api/auth/me.
 export const sessionService = {
   async getSession(): Promise<SessionData | null> {
     if (isApiMode()) {
       const user = await this.getSessionUser();
       if (!user) return null;
       return { userId: user.id, role: user.role };
+    }
+
+    if (!isInTestLocalMode()) {
+      const activeUser = getActiveMemoryUser();
+      if (!activeUser) return null;
+      return { userId: activeUser.id, role: activeUser.role };
     }
 
     initializeSeedData();
@@ -53,6 +63,15 @@ export const sessionService = {
       }
     }
 
+    if (!isInTestLocalMode()) {
+      const activeUser = getActiveMemoryUser();
+      if (!activeUser) return null;
+      const hydrated = getCollection<User>(AAMS_STORAGE_KEYS.USERS).find(
+        (u) => u.id === activeUser.id
+      );
+      return hydrated ?? activeUser;
+    }
+
     const session = await this.getSession();
     if (!session) return null;
     const users = getCollection<User>(AAMS_STORAGE_KEYS.USERS);
@@ -61,7 +80,10 @@ export const sessionService = {
 
   async setSession(userId: string, role: UserRole): Promise<void> {
     if (isApiMode()) {
-      // Server sets HttpOnly cookie on login/register
+      return;
+    }
+    if (!isInTestLocalMode()) {
+      // Live runtime session is managed by Firebase Auth (onAuthStateChanged).
       return;
     }
 
@@ -81,6 +103,11 @@ export const sessionService = {
       } catch {
         // Ignore network errors when clearing session
       }
+      return;
+    }
+
+    if (!isInTestLocalMode()) {
+      clearFirebaseSessionState();
       return;
     }
 

@@ -10,12 +10,9 @@ import {
 } from '../data/documentRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import type {
@@ -43,6 +40,7 @@ export interface DocumentChecklistItem {
   requirementSummary: string;
   status: ChecklistItemStatus;
   document: Document | null;
+  reusedFromProfile?: boolean;
   fileName?: string;
   sizeBytes?: number;
   mimeType?: string;
@@ -271,24 +269,15 @@ function isQuotaError(err: unknown): boolean {
   return err instanceof Error && /quota/i.test(err.message);
 }
 
-function commitCollectionsAtomically(writes: Array<{ key: string; value: unknown[] }>): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-
+async function commitDocumentWrites(
+  writes: Array<{ key: string; value: unknown[] }>
+): Promise<void> {
   try {
-    writes.forEach(({ key, value }) => {
-      setCollection(key, value);
-    });
+    await commitCollectionsAtomically(writes);
   } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
     if (isQuotaError(err)) {
       throw new Error(
-        'Browser storage limit reached. Please upload smaller files or remove unused browser data.'
+        'Storage limit reached. Please upload smaller files before saving.'
       );
     }
     throw err;
@@ -304,6 +293,95 @@ function toChecklistStatus(status?: DocumentVerificationStatus): ChecklistItemSt
 
 function isDocumentFailedStatus(status: DocumentVerificationStatus): boolean {
   return status === 'FAILED' || status === 'EXCEPTION' || status === 'REJECTED';
+}
+
+function isReusableProfileDocument(doc: Document): boolean {
+  if (isDocumentFailedStatus(doc.verificationStatus)) return false;
+  if (doc.docType === 'PHOTO' && doc.humanPresencePassed === false) return false;
+  return true;
+}
+
+export function selectReusableDocumentsForApplication(
+  targetApp: Application,
+  existingAppDocs: Document[],
+  allApplicantDocs: Document[],
+  nowIso: string
+): Document[] {
+  const candidates = allApplicantDocs
+    .filter((d) => d.applicationId !== targetApp.id && isReusableProfileDocument(d))
+    .sort((a, b) => {
+      const aVerified = a.verificationStatus === 'VERIFIED' ? 1 : 0;
+      const bVerified = b.verificationStatus === 'VERIFIED' ? 1 : 0;
+      if (aVerified !== bVerified) return bVerified - aVerified;
+      return b.uploadedAt.localeCompare(a.uploadedAt);
+    });
+
+  const usedHashes = new Set(
+    existingAppDocs.map((d) => d.fileHash).filter((h): h is string => Boolean(h))
+  );
+  const additions: Document[] = [];
+
+  for (const docType of REQUIRED_DOCUMENT_TYPES) {
+    if (existingAppDocs.some((d) => d.docType === docType)) {
+      continue;
+    }
+    const source = candidates.find(
+      (d) => d.docType === docType && (!d.fileHash || !usedHashes.has(d.fileHash))
+    );
+    if (!source) continue;
+    if (source.fileHash) usedHashes.add(source.fileHash);
+
+    additions.push({
+      id: `doc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${docType.toLowerCase()}`,
+      applicationId: targetApp.id,
+      applicantId: targetApp.applicantId,
+      docType,
+      fileName: source.fileName,
+      mimeType: source.mimeType,
+      sizeBytes: source.sizeBytes,
+      fileHash: source.fileHash,
+      previewDataUrl: source.previewDataUrl,
+      width: source.width,
+      height: source.height,
+      humanPresencePassed: source.humanPresencePassed,
+      reusedFromProfile: true,
+      verificationStatus: 'PENDING',
+      verificationNote:
+        'Auto-attached from saved profile documents. Review or replace before submitting verification.',
+      uploadedAt: nowIso,
+    });
+  }
+
+  return additions;
+}
+
+async function ensureLocalAutoAttachedDocuments(applicationId: string): Promise<Document[]> {
+  const applications = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS);
+  const allDocs = getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS);
+  const appDocs = allDocs.filter((d) => d.applicationId === applicationId);
+  const app = applications.find((a) => a.id === applicationId);
+
+  if (!app || app.status !== 'SUBMITTED' || app.documentsAutoAttached) {
+    return appDocs;
+  }
+
+  const applicantDocs = allDocs.filter((d) => d.applicantId === app.applicantId);
+  const now = new Date().toISOString();
+  const additions = selectReusableDocumentsForApplication(app, appDocs, applicantDocs, now);
+  if (additions.length === 0) {
+    return appDocs;
+  }
+
+  const nextDocs = [...allDocs, ...additions];
+  const nextApps = applications.map((a) =>
+    a.id === applicationId ? { ...a, documentsAutoAttached: true } : a
+  );
+  await commitDocumentWrites([
+    { key: AAMS_STORAGE_KEYS.DOCUMENTS, value: nextDocs },
+    { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApps },
+  ]);
+
+  return [...appDocs, ...additions];
 }
 
 function attachApiThumbnails(doc: Document): Document {
@@ -340,8 +418,7 @@ export const documentService = {
     initializeSeedData();
     await simulatedDelay(70);
     assertApplicationOwnership(applicationId);
-    const docs = getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS);
-    return docs.filter((d) => d.applicationId === applicationId);
+    return ensureLocalAutoAttachedDocuments(applicationId);
   },
 
   async getDocumentChecklist(applicationId: string): Promise<DocumentChecklistItem[]> {
@@ -355,6 +432,7 @@ export const documentService = {
         return {
           ...item,
           document: docWithThumb,
+          reusedFromProfile: item.reusedFromProfile ?? docWithThumb.reusedFromProfile,
           previewDataUrl: docWithThumb.previewDataUrl,
         };
       });
@@ -363,9 +441,7 @@ export const documentService = {
     initializeSeedData();
     await simulatedDelay(70);
     assertApplicationOwnership(applicationId);
-    const docs = getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS).filter(
-      (d) => d.applicationId === applicationId
-    );
+    const docs = await ensureLocalAutoAttachedDocuments(applicationId);
 
     return REQUIRED_DOCUMENT_TYPES.map((docType) => {
       const rule = getDocumentRule(docType);
@@ -376,6 +452,7 @@ export const documentService = {
         requirementSummary: rule.requirementSummary,
         status: toChecklistStatus(doc?.verificationStatus),
         document: doc,
+        reusedFromProfile: doc?.reusedFromProfile,
         fileName: doc?.fileName,
         sizeBytes: doc?.sizeBytes,
         mimeType: doc?.mimeType,
@@ -555,6 +632,7 @@ export const documentService = {
       width,
       height,
       humanPresencePassed,
+      reusedFromProfile: false,
       verificationStatus: isPostVerified ? 'VERIFIED' : 'PENDING',
       verificationNote: isPostVerified
         ? docType === 'PHOTO'
@@ -589,6 +667,7 @@ export const documentService = {
 
     let nextApp: Application = {
       ...app,
+      documentsAutoAttached: app.documentsAutoAttached ?? true,
       updatedAt: now,
     };
     const nextNotifications = [...getCollection<Notification>(AAMS_STORAGE_KEYS.NOTIFICATIONS)];
@@ -657,7 +736,7 @@ export const documentService = {
 
     const nextApplications = applications.map((a) => (a.id === applicationId ? nextApp : a));
 
-    commitCollectionsAtomically([
+    await commitDocumentWrites([
       { key: AAMS_STORAGE_KEYS.DOCUMENTS, value: nextDocuments },
       { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApplications },
       { key: AAMS_STORAGE_KEYS.NOTIFICATIONS, value: nextNotifications },
@@ -699,7 +778,13 @@ export const documentService = {
     }
 
     const nextDocs = allDocs.filter((d) => d.id !== documentId);
-    setCollection(AAMS_STORAGE_KEYS.DOCUMENTS, nextDocs);
+    const nextApps = applications.map((a) =>
+      a.id === app.id ? { ...a, documentsAutoAttached: true } : a
+    );
+    await commitDocumentWrites([
+      { key: AAMS_STORAGE_KEYS.DOCUMENTS, value: nextDocs },
+      { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApps },
+    ]);
   },
 
   async runAutomatedVerification(applicationId: string): Promise<VerificationRunResult> {
@@ -718,15 +803,21 @@ export const documentService = {
     await simulatedDelay(180);
     assertApplicationOwnership(applicationId);
 
-    const applications = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS);
-    const app = applications.find((a) => a.id === applicationId);
-    if (!app) {
+    const initialApplications = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS);
+    const initialApp = initialApplications.find((a) => a.id === applicationId);
+    if (!initialApp) {
       throw new Error('Application not found.');
     }
-    if (app.status === 'DRAFT') {
+    if (initialApp.status === 'DRAFT') {
       throw new Error('Please submit your application before running document verification.');
     }
 
+    if (initialApp.status === 'SUBMITTED' && !initialApp.documentsAutoAttached) {
+      await ensureLocalAutoAttachedDocuments(applicationId);
+    }
+
+    const applications = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS);
+    const app = applications.find((a) => a.id === applicationId) ?? initialApp;
     const allDocuments = getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS);
     const appDocuments = allDocuments.filter((d) => d.applicationId === applicationId);
 
@@ -915,7 +1006,7 @@ export const documentService = {
       }
     }
 
-    commitCollectionsAtomically([
+    await commitDocumentWrites([
       { key: AAMS_STORAGE_KEYS.DOCUMENTS, value: nextDocuments },
       { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApplications },
       { key: AAMS_STORAGE_KEYS.NOTIFICATIONS, value: nextNotifications },

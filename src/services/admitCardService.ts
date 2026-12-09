@@ -10,12 +10,9 @@ import {
 } from '../data/examRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import type {
@@ -135,27 +132,6 @@ function isApplicationPaid(application: Application, payments: Payment[]): boole
   return ['CONFIRMED', 'ADMIT_CARD_ISSUED', 'SEAT_ASSIGNED', 'RESULT_PUBLISHED'].includes(
     application.status
   );
-}
-
-function commitAdmitCardBatchAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-
-  try {
-    writes.forEach(({ key, value }) => {
-      setCollection(key, value);
-    });
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 export const admitCardService = {
@@ -602,7 +578,7 @@ export const admitCardService = {
     }
 
     if (writes.length > 0) {
-      commitAdmitCardBatchAtomically(writes);
+      await commitCollectionsAtomically(writes);
     }
 
     if (newNotifications.length > 0 && typeof window !== 'undefined') {
@@ -793,8 +769,15 @@ export const admitCardService = {
 
   async getMyAdmitCards(applicantId: string): Promise<ApplicantAdmitCardView[]> {
     if (isApiMode()) {
-      const single = await this.getMyAdmitCard(applicantId).catch(() => null);
-      return single ? [single] : [];
+      const res = await apiRequest<{ admitCards: ApplicantAdmitCardView[] }>(
+        '/api/applicant/admit-cards'
+      );
+      return res.admitCards.map((item) => ({
+        ...item,
+        photoDataUrl: item.photoDataUrl ?? item.photoUrl ?? undefined,
+        isSeatPublished: Boolean(item.seat),
+        isPaid: true,
+      }));
     }
 
     initializeSeedData();

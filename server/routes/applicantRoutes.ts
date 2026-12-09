@@ -298,6 +298,20 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
     }
   });
 
+  router.get('/admit-cards', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const applicantId = req.user?.applicantId;
+      if (!applicantId) {
+        throw unauthorized('Applicant profile not found.');
+      }
+      const admitCards = await serverAdmitCardService.getMyAdmitCards(repos, applicantId);
+      res.json({ admitCards });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/seat-plan', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
@@ -305,8 +319,30 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
       if (!applicantId) {
         throw unauthorized('Applicant profile not found.');
       }
-      const view = await serverSeatPlanService.getMySeatPlan(repos, applicantId);
+      const applicationId =
+        typeof req.query.applicationId === 'string' && req.query.applicationId.trim()
+          ? req.query.applicationId.trim()
+          : undefined;
+      const view = await serverSeatPlanService.getMySeatPlan(
+        repos,
+        applicantId,
+        applicationId
+      );
       res.json(view);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/seat-plans', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const applicantId = req.user?.applicantId;
+      if (!applicantId) {
+        throw unauthorized('Applicant profile not found.');
+      }
+      const seatPlans = await serverSeatPlanService.getMySeatPlans(repos, applicantId);
+      res.json({ seatPlans });
     } catch (error) {
       next(error);
     }
@@ -319,8 +355,30 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
       if (!applicantId) {
         throw unauthorized('Applicant profile not found.');
       }
-      const view = await serverResultService.getMyResult(repos, applicantId);
+      const applicationId =
+        typeof req.query.applicationId === 'string' && req.query.applicationId.trim()
+          ? req.query.applicationId.trim()
+          : undefined;
+      const view = await serverResultService.getMyResult(
+        repos,
+        applicantId,
+        applicationId
+      );
       res.json(view);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/results', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const applicantId = req.user?.applicantId;
+      if (!applicantId) {
+        throw unauthorized('Applicant profile not found.');
+      }
+      const results = await serverResultService.getMyResults(repos, applicantId);
+      res.json({ results });
     } catch (error) {
       next(error);
     }

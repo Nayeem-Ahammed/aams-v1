@@ -14,10 +14,30 @@ import {
   createApplication,
   getApplicationByApplicantAndUnit,
   getApplicationsByApplicant,
+  getNextAction,
 } from '../src/services/applicationService';
+import { documentService } from '../src/services/documentService';
 import { paymentService } from '../src/services/paymentService';
 import { resultService } from '../src/services/resultService';
+import { seatPlanService } from '../src/services/seatPlanService';
 import { sessionService } from '../src/services/sessionService';
+
+function createPngFile(name: string, width: number, height: number, fillByte = 0x41): File {
+  const ihdr = new Uint8Array(64);
+  ihdr.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const view = new DataView(ihdr.buffer);
+  view.setUint32(8, 13, false);
+  ihdr[12] = 73; // I
+  ihdr[13] = 72; // H
+  ihdr[14] = 68; // D
+  ihdr[15] = 82; // R
+  view.setUint32(16, width, false);
+  view.setUint32(20, height, false);
+  ihdr[24] = 8;
+  ihdr[25] = 2;
+  ihdr.fill(fillByte, 33);
+  return new File([ihdr], name, { type: 'image/png' });
+}
 
 function createMemoryLocalStorage(): Storage {
   const store = new Map<string, string>();
@@ -251,4 +271,143 @@ describe('UPGRADE U1: Multi-unit applications (data + service layer)', () => {
     const appsAfterMigration = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS);
     expect(appsAfterMigration).toHaveLength(2);
   });
+
+  it('carries forward saved profile and documents to Unit B, allows independent replacement/verification without mutating Unit A, and isolates results per unit', async () => {
+    initializeSeedData();
+    await sessionService.setSession('usr_applicant_1', 'APPLICANT');
+
+    await academicRecordService.saveMyAcademicRecord(
+      'app_prof_1',
+      {
+        sscBoard: 'Dhaka',
+        sscRoll: '104521',
+        sscYear: 2024,
+        sscGroup: 'SCIENCE',
+        sscGpa: 5.0,
+        hscBoard: 'Dhaka',
+        hscRoll: '208911',
+        hscYear: 2026,
+        hscGroup: 'SCIENCE',
+        hscGpa: 5.0,
+      },
+      'cyc_2026_2027'
+    );
+
+    // 1. Unit A draft -> save profile fields -> submit -> upload documents -> verify -> pay
+    const unitA = await createApplication('app_prof_1', 'prog_unit_a', {
+      cycleId: 'cyc_2026_2027',
+    });
+    expect(getNextAction(unitA, true).to).toBe(
+      `/applicant/application?applicationId=${encodeURIComponent(unitA.id)}`
+    );
+
+    const formData = {
+      dateOfBirth: '2007-05-15',
+      gender: 'Male',
+      nationality: 'Bangladeshi',
+      religion: 'Islam',
+      bloodGroup: 'O+',
+      fatherName: 'Md. Karim Uddin',
+      motherName: 'Fatema Begum',
+      guardianPhone: '01711223344',
+      guardianOccupation: 'Teacher',
+      presentAddress: 'House 12, Kandirpar, Cumilla',
+      permanentAddress: 'House 12, Kandirpar, Cumilla',
+      sameAsPresentAddress: true,
+      district: 'Cumilla',
+      quota: 'None',
+    };
+    await applicationService.saveDraft(unitA.id, formData);
+    const submittedA = await applicationService.submitApplication(unitA.id);
+    expect(getNextAction(submittedA, true).to).toBe(
+      `/applicant/documents?applicationId=${encodeURIComponent(unitA.id)}`
+    );
+
+    const photoFileA = createPngFile('human_portrait_a.png', 300, 300, 0x41);
+    const sigFileA = createPngFile('signature_a.png', 100, 20, 0x42);
+
+    await documentService.uploadDocument(unitA.id, 'PHOTO', photoFileA, { skipBackend: true });
+    await documentService.uploadDocument(unitA.id, 'SIGNATURE', sigFileA, { skipBackend: true });
+    const verifyA = await documentService.runAutomatedVerification(unitA.id);
+    expect(verifyA.verified).toBe(true);
+
+    const payA = await paymentService.simulatePayment(unitA.id, {
+      method: 'Mobile Banking (simulated)',
+      outcome: 'SUCCESS',
+    });
+    expect(payA.outcome).toBe('SUCCESS');
+
+    // 2. Unit B draft auto-fills profile info from saved applicant profile / Unit A
+    const unitB = await createApplication('app_prof_1', 'prog_unit_b', {
+      cycleId: 'cyc_2026_2027',
+    });
+    expect(unitB.formSnapshot?.fatherName).toBe('Md. Karim Uddin');
+    expect(unitB.formSnapshot?.motherName).toBe('Fatema Begum');
+    expect(unitB.formSnapshot?.district).toBe('Cumilla');
+
+    // Submit Unit B without re-entering profile -> saved Photo & Signature auto-attach cleanly
+    const submittedB = await applicationService.submitApplication(unitB.id);
+    expect(submittedB.documentsAutoAttached).toBe(true);
+
+    const checklistB = await documentService.getDocumentChecklist(unitB.id);
+    expect(checklistB).toHaveLength(2);
+    expect(checklistB.every((item) => item.status === 'PENDING' && item.reusedFromProfile === true)).toBe(
+      true
+    );
+
+    // Replace Unit B signature independently -> Unit A documents stay VERIFIED and untouched
+    const replacementSigB = createPngFile('signature_b_custom.png', 100, 20, 0x43);
+    const replaceRes = await documentService.uploadDocument(unitB.id, 'SIGNATURE', replacementSigB, {
+      skipBackend: true,
+    });
+    expect(replaceRes.document.reusedFromProfile).toBe(false);
+    expect(replaceRes.document.fileName).toBe('signature_b_custom.png');
+
+    const checklistAAfter = await documentService.getDocumentChecklist(unitA.id);
+    expect(checklistAAfter.find((i) => i.docType === 'SIGNATURE')?.fileName).toBe('signature_a.png');
+    expect(checklistAAfter.every((i) => i.status === 'VERIFIED')).toBe(true);
+
+    // Verify Unit B using auto-attached Photo + replaced Signature
+    const verifyB = await documentService.runAutomatedVerification(unitB.id);
+    expect(verifyB.verified).toBe(true);
+    expect(verifyB.application.status).toBe('DOCUMENTS_VERIFIED');
+
+    // Verify per-unit state of Unit A remains CONFIRMED regardless of Unit B's state transitions
+    const reloadedA = await getApplicationByApplicantAndUnit('app_prof_1', 'prog_unit_a');
+    expect(reloadedA?.status).toBe('CONFIRMED');
+
+    // Verify independent per-unit results & seat queries
+    const updatedApps = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS).map((a) =>
+      a.id === unitA.id ? { ...a, status: 'RESULT_PUBLISHED' as const } : a
+    );
+    setCollection(AAMS_STORAGE_KEYS.APPLICATIONS, updatedApps);
+    setCollection(AAMS_STORAGE_KEYS.RESULTS, [
+      {
+        id: 'res_a_1',
+        applicantId: 'app_prof_1',
+        applicationId: unitA.id,
+        programId: 'prog_unit_a',
+        examMarksId: 'mk_a_1',
+        totalMarks: 91,
+        percentage: 91,
+        passStatus: 'PASS',
+        meritPosition: 3,
+        tieStatus: 'NONE',
+        isPublished: true,
+        publishedAt: '2026-12-10T10:00:00.000Z',
+      },
+    ]);
+    const resA = await resultService.getMyResult('app_prof_1', unitA.id);
+    const resB = await resultService.getMyResult('app_prof_1', unitB.id);
+    expect(resA.state).toBe('PUBLISHED');
+    expect(resA.result?.totalMarks).toBe(91);
+    expect(resB.state).toBe('LOCKED');
+    expect(resB.result).toBeNull();
+
+    const allResults = await resultService.getMyResults('app_prof_1');
+    expect(allResults).toHaveLength(2);
+    const seatViews = await seatPlanService.getMySeats('app_prof_1');
+    expect(seatViews).toHaveLength(2);
+  });
 });
+

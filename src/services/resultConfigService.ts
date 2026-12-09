@@ -9,12 +9,9 @@ import {
 } from '../data/resultRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import type {
@@ -44,24 +41,6 @@ export interface ProgramResultConfigState {
   hasPublishedResults: boolean;
   canEdit: boolean;
   requiresReason: boolean;
-}
-
-function commitConfigCollectionsAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-  try {
-    writes.forEach(({ key, value }) => setCollection(key, value));
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 export const resultConfigService = {
@@ -366,7 +345,7 @@ export const resultConfigService = {
       });
     }
 
-    commitConfigCollectionsAtomically(writes);
+    await commitCollectionsAtomically(writes);
     return updatedProgram;
   },
 

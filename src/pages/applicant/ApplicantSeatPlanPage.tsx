@@ -30,10 +30,11 @@ function getEarlierActionForSeat(application: Application | null): {
         'Start your application, verify documents, and confirm fee payment before viewing your exam seat plan.',
     };
   }
+  const appQuery = `?applicationId=${encodeURIComponent(application.id)}`;
   switch (application.status) {
     case 'DRAFT':
       return {
-        to: '/applicant/application',
+        to: `/applicant/application${appQuery}`,
         label: 'Complete Application',
         description: 'Submit your application and complete earlier admission steps first.',
       };
@@ -41,7 +42,7 @@ function getEarlierActionForSeat(application: Application | null): {
     case 'DOC_EXCEPTION':
     case 'DOCUMENTS_REJECTED':
       return {
-        to: '/applicant/documents',
+        to: `/applicant/documents${appQuery}`,
         label: 'Go to Documents',
         description: 'Verify your documents and confirm fee payment first.',
       };
@@ -49,20 +50,20 @@ function getEarlierActionForSeat(application: Application | null): {
     case 'PAYMENT_PENDING':
     case 'PAYMENT_FAILED':
       return {
-        to: '/applicant/payment',
+        to: `/applicant/payment${appQuery}`,
         label: 'Complete Fee Payment',
         description: 'Confirm your application fee payment so you can access seat plan updates.',
       };
     case 'CONFIRMED':
       return {
-        to: '/applicant/status',
+        to: `/applicant/status${appQuery}`,
         label: 'View Application Status',
         description:
           'Your fee payment is confirmed. Your exam seat plan will appear here once published by the admission office.',
       };
     default:
       return {
-        to: '/applicant/status',
+        to: `/applicant/status${appQuery}`,
         label: 'View Application Status',
         description: 'Your exam seat plan will appear here once published by the admission office.',
       };

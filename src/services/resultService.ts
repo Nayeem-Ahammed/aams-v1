@@ -9,12 +9,9 @@ import {
 } from '../data/resultRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import type {
@@ -135,24 +132,6 @@ function roundTwoDecimals(value: number): number {
 
 function isResultEligibleStatus(status: Application['status']): boolean {
   return status === 'SEAT_ASSIGNED' || status === 'RESULT_PUBLISHED';
-}
-
-function commitResultCollectionsAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-  try {
-    writes.forEach(({ key, value }) => setCollection(key, value));
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 function escapeCsvCell(value: string | number): string {
@@ -582,7 +561,7 @@ export const resultService = {
       createdAt: now,
     };
 
-    commitResultCollectionsAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.RESULTS, value: nextResults },
       { key: AAMS_STORAGE_KEYS.MERIT_LISTS, value: nextMeritLists },
       { key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [auditEntry, ...auditLogs] },
@@ -910,7 +889,7 @@ export const resultService = {
       createdAt: now,
     };
 
-    commitResultCollectionsAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.RESULTS, value: nextResults },
       { key: AAMS_STORAGE_KEYS.MERIT_LISTS, value: nextMeritLists },
       { key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [auditEntry, ...auditLogs] },
@@ -1009,7 +988,7 @@ export const resultService = {
       createdAt: now,
     };
 
-    commitResultCollectionsAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.RESULTS, value: nextResults },
       { key: AAMS_STORAGE_KEYS.MERIT_LISTS, value: nextMeritLists },
       { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApplications },
@@ -1107,7 +1086,7 @@ export const resultService = {
       createdAt: now,
     };
 
-    commitResultCollectionsAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.RESULTS, value: nextResults },
       { key: AAMS_STORAGE_KEYS.MERIT_LISTS, value: nextMeritLists },
       { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApplications },
@@ -1394,7 +1373,7 @@ export const resultService = {
       createdAt: now,
     };
 
-    commitResultCollectionsAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.EXAM_MARKS, value: nextMarks },
       { key: AAMS_STORAGE_KEYS.RESULTS, value: nextResults },
       { key: AAMS_STORAGE_KEYS.MERIT_LISTS, value: nextMeritLists },
@@ -1467,9 +1446,13 @@ export const resultService = {
     return buildResultsCsv(rows);
   },
 
-  async getMyResult(applicantId: string): Promise<ApplicantResultView> {
+  async getMyResult(
+    applicantId: string,
+    applicationId?: string
+  ): Promise<ApplicantResultView> {
     if (isApiMode()) {
-      return apiRequest<ApplicantResultView>('/api/applicant/result');
+      const qs = applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : '';
+      return apiRequest<ApplicantResultView>(`/api/applicant/result${qs}`);
     }
 
     initializeSeedData();
@@ -1490,14 +1473,34 @@ export const resultService = {
       };
     }
 
-    const application = applications[0];
+    const admitCards = getCollection<AdmitCard>(AAMS_STORAGE_KEYS.ADMIT_CARDS);
+    const results = getCollection<Result>(AAMS_STORAGE_KEYS.RESULTS);
+    const application = applicationId
+      ? applications.find((a) => a.id === applicationId) ?? null
+      : applications.find(
+          (a) =>
+            a.status === 'RESULT_PUBLISHED' &&
+            results.some((r) => r.applicationId === a.id && r.isPublished)
+        ) ??
+        applications.find((a) => admitCards.some((c) => c.applicationId === a.id)) ??
+        applications[0];
+
+    if (!application) {
+      return {
+        state: 'LOCKED',
+        application: null,
+        program: null,
+        admitCard: null,
+        examDate: null,
+        result: null,
+      };
+    }
+
     const programs = getCollection<Program>(AAMS_STORAGE_KEYS.PROGRAMS);
     const program = programs.find((p) => p.id === application.programId) ?? null;
-    const admitCards = getCollection<AdmitCard>(AAMS_STORAGE_KEYS.ADMIT_CARDS);
     const admitCard =
       admitCards.find((c) => c.applicationId === application.id) ?? null;
 
-    const results = getCollection<Result>(AAMS_STORAGE_KEYS.RESULTS);
     const myResult = results.find((r) => r.applicationId === application.id);
 
     if (
@@ -1572,5 +1575,23 @@ export const resultService = {
         prototypeNote: RESULT_PROTOTYPE_NOTE,
       },
     };
+  },
+
+  async getMyResults(applicantId: string): Promise<ApplicantResultView[]> {
+    if (isApiMode()) {
+      const res = await apiRequest<{ results: ApplicantResultView[] }>(
+        '/api/applicant/results'
+      );
+      return res.results;
+    }
+
+    initializeSeedData();
+    await simulatedDelay(70);
+    assertApplicantOwnership(applicantId);
+
+    const applications = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS).filter(
+      (a) => a.applicantId === applicantId
+    );
+    return Promise.all(applications.map((app) => this.getMyResult(applicantId, app.id)));
   },
 };

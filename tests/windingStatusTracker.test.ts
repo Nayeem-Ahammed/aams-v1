@@ -85,7 +85,7 @@ describe('applicationJourney milestone builder', () => {
     expect(milestones[0].status).toBe('completed');
     expect(milestones[1].status).toBe('completed');
     expect(milestones[2].status).toBe('error');
-    expect(milestones[2].actionTo).toBe('/applicant/documents');
+    expect(milestones[2].actionTo).toBe('/applicant/documents?applicationId=app_1');
     expect(milestones[3].status).toBe('upcoming');
   });
 
@@ -113,7 +113,7 @@ describe('applicationJourney milestone builder', () => {
     expect(liveIssued[4].status).toBe('completed');
     expect(liveIssued[5].status).toBe('completed');
     expect(liveIssued[5].actionLabel).toBe('Download Admit Card');
-    expect(liveIssued[5].actionTo).toBe('/applicant/admit-card');
+    expect(liveIssued[5].actionTo).toBe('/applicant/admit-card?applicationId=app_1');
     expect(liveIssued[6].status).toBe('current');
 
     const previewAdmit = buildPreviewMilestones('ADMIT_CARD');

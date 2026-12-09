@@ -8,12 +8,9 @@ import {
 } from '../data/paymentRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import { isApiMode } from '../config/dataSource';
@@ -68,27 +65,6 @@ export interface SimulatePaymentResult {
 }
 
 const inFlightApplicationPayments = new Set<string>();
-
-function commitPaymentCollectionsAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-
-  try {
-    writes.forEach(({ key, value }) => {
-      setCollection(key, value);
-    });
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
-}
 
 function getPaymentTimestamp(payment: Payment): string {
   return payment.updatedAt || payment.paidAt || payment.createdAt || '';
@@ -250,7 +226,7 @@ export const paymentService = {
           status: 'PAYMENT_PENDING',
           updatedAt: now,
         };
-        commitPaymentCollectionsAtomically([
+        await commitCollectionsAtomically([
           {
             key: AAMS_STORAGE_KEYS.APPLICATIONS,
             value: applications.map((a) => (a.id === applicationId ? updatedApp : a)),
@@ -275,7 +251,7 @@ export const paymentService = {
         status: 'PAYMENT_PENDING',
         updatedAt: now,
       };
-      commitPaymentCollectionsAtomically([
+      await commitCollectionsAtomically([
         {
           key: AAMS_STORAGE_KEYS.PAYMENTS,
           value: payments.map((p) => (p.id === existingFailed.id ? updatedPayment : p)),
@@ -320,7 +296,7 @@ export const paymentService = {
       createdAt: now,
     };
 
-    commitPaymentCollectionsAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.PAYMENTS, value: [newPayment, ...payments] },
       {
         key: AAMS_STORAGE_KEYS.APPLICATIONS,
@@ -562,7 +538,7 @@ export const paymentService = {
             createdAt: now,
           };
 
-      commitPaymentCollectionsAtomically([
+      await commitCollectionsAtomically([
         { key: AAMS_STORAGE_KEYS.PAYMENTS, value: nextPayments },
         { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApplications },
         { key: AAMS_STORAGE_KEYS.NOTIFICATIONS, value: [notification, ...notifications] },

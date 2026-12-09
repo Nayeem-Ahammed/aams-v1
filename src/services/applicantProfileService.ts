@@ -1,9 +1,9 @@
 import { isApiMode } from '../config/dataSource';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
   initializeSeedData,
-  setCollection,
   simulatedDelay,
 } from '../data/store';
 import type { Applicant, ApplicationFormData, PublicUser, User } from '../data/types';
@@ -102,6 +102,7 @@ export const applicantProfileService = {
     }
 
     let updatedUser = existingUser;
+    const writes: Array<{ key: string; value: unknown[] }> = [];
     if (data.fullName !== undefined) {
       const trimmedName = data.fullName.trim();
       if (trimmedName.length < 3) {
@@ -111,10 +112,10 @@ export const applicantProfileService = {
         throw new Error('Full name cannot exceed 100 characters.');
       }
       updatedUser = { ...existingUser, fullName: trimmedName };
-      setCollection(
-        AAMS_STORAGE_KEYS.USERS,
-        users.map((u) => (u.id === updatedUser.id ? updatedUser : u))
-      );
+      writes.push({
+        key: AAMS_STORAGE_KEYS.USERS,
+        value: users.map((u) => (u.id === updatedUser.id ? updatedUser : u)),
+      });
     }
 
     const nextPhoto =
@@ -129,10 +130,11 @@ export const applicantProfileService = {
       profilePhotoDataUrl: nextPhoto,
     };
 
-    setCollection(
-      AAMS_STORAGE_KEYS.APPLICANTS,
-      applicants.map((a) => (a.id === applicantId ? updatedApplicant : a))
-    );
+    writes.push({
+      key: AAMS_STORAGE_KEYS.APPLICANTS,
+      value: applicants.map((a) => (a.id === applicantId ? updatedApplicant : a)),
+    });
+    await commitCollectionsAtomically(writes);
 
     return { user: updatedUser, applicant: updatedApplicant };
   },
@@ -159,16 +161,19 @@ export const applicantProfileService = {
       throw new Error('Applicant profile not found.');
     }
 
+    const writes: Array<{ key: string; value: unknown[] }> = [];
     if (data.fullName !== undefined) {
       const trimmedName = data.fullName.trim();
       if (trimmedName.length < 3 || trimmedName.length > 100) {
         throw new Error('Full name must be between 3 and 100 characters.');
       }
       const users = getCollection<User>(AAMS_STORAGE_KEYS.USERS);
-      setCollection(
-        AAMS_STORAGE_KEYS.USERS,
-        users.map((u) => (u.id === existing.userId ? { ...u, fullName: trimmedName } : u))
-      );
+      writes.push({
+        key: AAMS_STORAGE_KEYS.USERS,
+        value: users.map((u) =>
+          u.id === existing.userId ? { ...u, fullName: trimmedName } : u
+        ),
+      });
     }
 
     const nextPhoto =
@@ -205,7 +210,8 @@ export const applicantProfileService = {
     };
 
     const next = applicants.map((a) => (a.id === applicantId ? updated : a));
-    setCollection(AAMS_STORAGE_KEYS.APPLICANTS, next);
+    writes.push({ key: AAMS_STORAGE_KEYS.APPLICANTS, value: next });
+    await commitCollectionsAtomically(writes);
     return updated;
   },
 };

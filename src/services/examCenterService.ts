@@ -1,9 +1,9 @@
 import { isApiMode } from '../config/dataSource';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollection,
   getCollection,
   initializeSeedData,
-  setCollection,
   simulatedDelay,
 } from '../data/store';
 import type { ExamCenter, ExamRoom, Program, SeatPlan } from '../data/types';
@@ -129,7 +129,7 @@ export const examCenterService = {
       isActive: true,
     };
 
-    setCollection(AAMS_STORAGE_KEYS.EXAM_CENTERS, [...centers, newCenter]);
+    await commitCollection(AAMS_STORAGE_KEYS.EXAM_CENTERS, [...centers, newCenter]);
     return newCenter;
   },
 
@@ -188,7 +188,7 @@ export const examCenterService = {
       isActive: input.isActive ?? existing.isActive,
     };
 
-    setCollection(
+    await commitCollection(
       AAMS_STORAGE_KEYS.EXAM_CENTERS,
       centers.map((c) => (c.id === centerId ? updated : c))
     );
@@ -218,7 +218,7 @@ export const examCenterService = {
     }
 
     const updated: ExamCenter = { ...existing, isActive };
-    setCollection(
+    await commitCollection(
       AAMS_STORAGE_KEYS.EXAM_CENTERS,
       centers.map((c) => (c.id === centerId ? updated : c))
     );
@@ -301,7 +301,7 @@ export const examCenterService = {
       isActive: true,
     };
 
-    setCollection(AAMS_STORAGE_KEYS.EXAM_ROOMS, [...rooms, newRoom]);
+    await commitCollection(AAMS_STORAGE_KEYS.EXAM_ROOMS, [...rooms, newRoom]);
     return newRoom;
   },
 
@@ -366,7 +366,7 @@ export const examCenterService = {
       isActive: input.isActive ?? existing.isActive,
     };
 
-    setCollection(
+    await commitCollection(
       AAMS_STORAGE_KEYS.EXAM_ROOMS,
       rooms.map((r) => (r.id === roomId ? updated : r))
     );
@@ -396,7 +396,7 @@ export const examCenterService = {
     }
 
     const updated: ExamRoom = { ...existing, isActive };
-    setCollection(
+    await commitCollection(
       AAMS_STORAGE_KEYS.EXAM_ROOMS,
       rooms.map((r) => (r.id === roomId ? updated : r))
     );
@@ -433,7 +433,7 @@ export const examCenterService = {
       );
     }
 
-    setCollection(
+    await commitCollection(
       AAMS_STORAGE_KEYS.EXAM_ROOMS,
       rooms.filter((r) => r.id !== roomId)
     );

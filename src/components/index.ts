@@ -6,6 +6,7 @@ export { Card } from './Card';
 export { ConfirmDialog } from './ConfirmDialog';
 export { DevDemoCredentialsBox } from './DevDemoCredentialsBox';
 export { EmptyState } from './EmptyState';
+export { ErrorBoundary } from './ErrorBoundary';
 export { ErrorState } from './ErrorState';
 export {
   FormField,

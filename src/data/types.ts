@@ -194,6 +194,7 @@ export interface Application {
   status: ApplicationStatus;
   eligibilityStatus?: 'ELIGIBLE' | 'INELIGIBLE';
   formSnapshot?: ApplicationFormData;
+  documentsAutoAttached?: boolean;
   rejectionReason?: string;
   exceptionReasons?: string[];
   submittedAt?: string;
@@ -216,6 +217,7 @@ export interface Document {
   width?: number;
   height?: number;
   humanPresencePassed?: boolean;
+  reusedFromProfile?: boolean;
   verificationStatus: DocumentVerificationStatus;
   verificationNote: string;
   rejectionReason?: string;

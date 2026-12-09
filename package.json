@@ -16,6 +16,7 @@
     "restore:data": "tsx server/scripts/backupData.ts restore"
   },
   "dependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^2.32.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/bcryptjs": "^2.4.6",
@@ -27,8 +28,10 @@
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "dotenv": "^17.2.3",
+    "eslint": "^10.16.0",
     "express": "^4.21.2",
     "express-rate-limit": "^8.7.5",
+    "firebase": "^13.4.0",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "jspdf": "^4.2.1",

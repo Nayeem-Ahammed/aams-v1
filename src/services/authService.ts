@@ -1,13 +1,20 @@
 import { isApiMode } from '../config/dataSource';
 import {
   AAMS_STORAGE_KEYS,
+  clearMemoryCollections,
   getCollection,
   initializeSeedData,
+  isInTestLocalMode,
   setCollection,
   simulatedDelay,
 } from '../data/store';
 import type { Applicant, PublicUser, User, UserRole } from '../data/types';
 import { apiRequest, clearClientCsrfCache } from '../lib/apiClient';
+import {
+  clearFirebaseSessionState,
+  ensureSignedInUserDocuments,
+  hydrateUserStateFromFirestore,
+} from './firestoreRepository';
 import { sessionService } from './sessionService';
 import {
   validateEmail,
@@ -27,7 +34,6 @@ const GENERIC_LOGIN_ERROR = 'Invalid email or password';
 const DEACTIVATED_ACCOUNT_ERROR =
   'This account is deactivated. Contact the admission office.';
 
-// In-memory user cache for api mode (never stored in localStorage)
 let cachedApiUser: User | null = null;
 
 export function clearCachedApiUser(): void {
@@ -46,8 +52,6 @@ function generateSaltHex(byteLength = 16): string {
   return bytesToHex(bytes);
 }
 
-// DEV-ONLY: Client-side SHA-256 hashing with a per-user salt stored in localStorage.
-// Used only when VITE_DATA_SOURCE="local".
 async function hashPasswordWithSalt(password: string, salt?: string): Promise<string> {
   const actualSalt = salt ?? generateSaltHex(16);
   const encoded = new TextEncoder().encode(`${actualSalt}:${password}`);
@@ -92,6 +96,10 @@ export const authService = {
       );
       cachedApiUser = data.user as User;
       return cachedApiUser;
+    }
+
+    if (!isInTestLocalMode()) {
+      throw new Error('Please use Continue with Google to register or sign in.');
     }
 
     initializeSeedData();
@@ -164,6 +172,10 @@ export const authService = {
       return cachedApiUser;
     }
 
+    if (!isInTestLocalMode()) {
+      throw new Error('Please use Continue with Google to sign in.');
+    }
+
     initializeSeedData();
     await simulatedDelay(180);
 
@@ -195,7 +207,43 @@ export const authService = {
     return user;
   },
 
+  async loginWithFirebaseUser(
+    firebaseUser: import('firebase/auth').User,
+    expectedRole: UserRole
+  ): Promise<User> {
+    if (isApiMode()) {
+      const idToken = await firebaseUser.getIdToken();
+      const data = await apiRequest<{ user: PublicUser; applicant?: Applicant }>(
+        '/api/auth/firebase-session',
+        {
+          method: 'POST',
+          skipUnauthorizedHandler: true,
+          body: JSON.stringify({ idToken, expectedRole }),
+        }
+      );
+      cachedApiUser = data.user as User;
+      return cachedApiUser;
+    }
+
+    const { user, firebaseRole } = await ensureSignedInUserDocuments(
+      firebaseUser,
+      expectedRole
+    );
+    await hydrateUserStateFromFirestore(firebaseUser, firebaseRole, true);
+    return user;
+  },
+
   async logout(): Promise<void> {
+    try {
+      const { signOut } = await import('firebase/auth');
+      const { auth } = await import('../firebase');
+      if (auth.currentUser) {
+        await signOut(auth);
+      }
+    } catch {
+      // Ignore Firebase sign-out cleanup failures in non-browser or test environments
+    }
+
     if (isApiMode()) {
       cachedApiUser = null;
       try {
@@ -206,6 +254,12 @@ export const authService = {
       } finally {
         clearClientCsrfCache();
       }
+      return;
+    }
+
+    if (!isInTestLocalMode()) {
+      clearFirebaseSessionState();
+      clearMemoryCollections();
       return;
     }
 

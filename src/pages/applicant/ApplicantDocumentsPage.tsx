@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -17,7 +17,7 @@ import {
   isDocumentRemovalAllowed,
   isDocumentUploadAllowed,
 } from '../../data/documentRules';
-import type { Application, DocumentType } from '../../data/types';
+import type { Application, DocumentType, Program } from '../../data/types';
 import { ApiError } from '../../lib/apiClient';
 import {
   Alert,
@@ -41,15 +41,20 @@ import {
   type DocumentChecklistItem,
   type VerificationRunResult,
 } from '../../services/documentService';
+import { programService } from '../../services/programService';
 
 export function ApplicantDocumentsPage() {
   const toast = useToast();
   const mountedRef = useRef(true);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedAppId = searchParams.get('applicationId') ?? undefined;
   const replaceInputRefs = useRef<Partial<Record<DocumentType, HTMLInputElement | null>>>({});
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [programsById, setProgramsById] = useState<Record<string, Program>>({});
   const [application, setApplication] = useState<Application | null>(null);
   const [hasAdmitCard, setHasAdmitCard] = useState(false);
   const [checklist, setChecklist] = useState<DocumentChecklistItem[]>([]);
@@ -82,6 +87,9 @@ export function ApplicantDocumentsPage() {
   const loadPage = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
+    setLastVerification(null);
+    setVerificationError(null);
+    setUploadErrors({});
     try {
       const [user, activeCycle] = await Promise.all([
         authService.getCurrentUser(),
@@ -103,24 +111,50 @@ export function ApplicantDocumentsPage() {
         return;
       }
 
-      const [apps, admitCardView] = await Promise.all([
-        activeCycle
-          ? applicationService.getApplicationsByApplicant(applicant.id, activeCycle.id)
-          : Promise.resolve([]),
-        admitCardService.getMyAdmitCard(applicant.id).catch(() => null),
-      ]);
+      const apps = activeCycle
+        ? await applicationService.getApplicationsByApplicant(applicant.id, activeCycle.id)
+        : await applicationService.getApplicationsByApplicant(applicant.id);
       if (!mountedRef.current) return;
 
-      const app = apps.find((a) => a.status !== 'DRAFT') ?? apps[0] ?? null;
+      const progEntries = await Promise.all(
+        Array.from(new Set(apps.map((a) => a.programId))).map(async (pid) => {
+          const p = await programService.getProgramById(pid).catch(() => null);
+          return p ? ([pid, p] as const) : null;
+        })
+      );
+      if (!mountedRef.current) return;
+      const progMap: Record<string, Program> = {};
+      for (const entry of progEntries) {
+        if (entry) progMap[entry[0]] = entry[1];
+      }
 
+      const app =
+        (requestedAppId ? apps.find((a) => a.id === requestedAppId) : undefined) ??
+        apps.find((a) =>
+          ['SUBMITTED', 'DOC_EXCEPTION', 'DOCUMENTS_REJECTED'].includes(a.status)
+        ) ??
+        apps.find((a) => a.status !== 'DRAFT') ??
+        apps[0] ??
+        null;
+
+      setApplications(apps);
+      setProgramsById(progMap);
       setApplication(app);
-      setHasAdmitCard(Boolean(admitCardView));
 
       if (app) {
-        const items = await documentService.getDocumentChecklist(app.id);
+        const [items, admitCardView] = await Promise.all([
+          app.status !== 'DRAFT'
+            ? documentService.getDocumentChecklist(app.id)
+            : Promise.resolve([]),
+          admitCardService.getMyAdmitCard(applicant.id, app.id).catch(() => null),
+        ]);
         if (!mountedRef.current) return;
+        setHasAdmitCard(
+          Boolean(admitCardView && admitCardView.application.id === app.id && admitCardView.admitCard)
+        );
         setChecklist(items);
       } else {
+        setHasAdmitCard(false);
         setChecklist([]);
       }
 
@@ -131,7 +165,7 @@ export function ApplicantDocumentsPage() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [requestedAppId]);
 
   useEffect(() => {
     void loadPage();
@@ -282,7 +316,39 @@ export function ApplicantDocumentsPage() {
     return <ErrorState message={loadError} onRetry={() => void loadPage()} />;
   }
 
+  const unitSwitcher =
+    applications.length > 1 ? (
+      <div
+        role="group"
+        aria-label="Select application unit"
+        className="flex flex-wrap items-center gap-2"
+      >
+        <span className="text-xs font-semibold text-cou-text-muted">Unit Application:</span>
+        {applications.map((a) => {
+          const p = programsById[a.programId];
+          const active = application?.id === a.id;
+          return (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => setSearchParams({ applicationId: a.id })}
+              className={`min-h-[34px] rounded-[4px] border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                active
+                  ? 'border-cou-blue bg-cou-blue text-white'
+                  : 'border-cou-border bg-white text-cou-text-main hover:border-cou-blue hover:text-cou-blue'
+              }`}
+            >
+              {p ? `Unit ${p.unitCode}` : a.applicationNo}
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
+
   if (!application || application.status === 'DRAFT') {
+    const applicationLink = application
+      ? `/applicant/application?applicationId=${encodeURIComponent(application.id)}`
+      : '/applicant/application';
     return (
       <div className="mx-auto max-w-[1280px] space-y-5">
         <Breadcrumb
@@ -291,13 +357,14 @@ export function ApplicantDocumentsPage() {
             { label: 'Documents' },
           ]}
         />
+        {unitSwitcher}
         <Card banner="Documents">
           <EmptyState
             title="Submit your application first"
             description="Complete and submit your application form before uploading Photo and Signature."
             action={
               <Link
-                to="/applicant/application"
+                to={applicationLink}
                 className="inline-flex min-h-[44px] md:min-h-[40px] items-center gap-2 rounded-[4px] bg-cou-blue px-4 py-2 text-sm font-semibold text-white hover:bg-cou-blue-dark whitespace-nowrap"
               >
                 <span>Go to Application</span>
@@ -318,9 +385,13 @@ export function ApplicantDocumentsPage() {
 
   const missingItems = checklist.filter((c) => c.status === 'MISSING');
   const hasAnyUploaded = checklist.some((c) => Boolean(c.document));
+  const hasReusedDocuments = checklist.some(
+    (c) => Boolean(c.reusedFromProfile ?? c.document?.reusedFromProfile)
+  );
   const allUploaded = missingItems.length === 0 && checklist.length === 2;
   const anyUploading = Object.values(uploadingByType).some(Boolean);
   const nextAction = getNextAction(application, true);
+  const activeProgram = programsById[application.programId];
 
   return (
     <div className="mx-auto max-w-[1280px] space-y-6">
@@ -332,12 +403,28 @@ export function ApplicantDocumentsPage() {
           ]}
         />
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl font-bold tracking-tight text-cou-text-main">
-            Documents
-          </h1>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-cou-text-main">
+              Documents
+            </h1>
+            <p className="text-xs text-cou-text-muted tabular-nums">
+              Application {application.applicationNo}
+              {activeProgram ? ` · ${activeProgram.name} (Unit ${activeProgram.unitCode})` : ''}
+            </p>
+          </div>
           <StatusBadge status={application.status} />
         </div>
       </header>
+
+      {unitSwitcher}
+
+      {hasReusedDocuments && editable && !admitCardLocked && (
+        <Alert
+          variant="info"
+          title="Already saved / Auto-filled from profile"
+          message="Your previously uploaded Photo and Signature from an earlier unit have been attached automatically. You can submit them for verification as-is, or replace either file for this unit independently."
+        />
+      )}
 
       {admitCardLocked && (
         <Alert
@@ -455,7 +542,13 @@ export function ApplicantDocumentsPage() {
                             />
                           )}
 
-                          <div className="min-w-0 space-y-0.5">
+                          <div className="min-w-0 space-y-1">
+                            {(item.reusedFromProfile ?? item.document.reusedFromProfile) && (
+                              <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#BAE6FD] bg-cou-blue-light px-2 py-0.5 text-[11px] font-semibold text-cou-blue-dark">
+                                <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span>Already saved / Auto-filled from profile</span>
+                              </span>
+                            )}
                             <p className="truncate text-sm font-semibold text-cou-text-main">
                               {item.fileName}
                             </p>
@@ -611,7 +704,7 @@ export function ApplicantDocumentsPage() {
 
           {application.status === 'DOCUMENTS_VERIFIED' && (
             <Link
-              to="/applicant/payment"
+              to={`/applicant/payment?applicationId=${encodeURIComponent(application.id)}`}
               className="inline-flex min-h-[44px] md:min-h-[40px] w-full items-center justify-center gap-2 rounded-[4px] bg-cou-green px-4 py-2 text-sm font-semibold text-white hover:bg-cou-green-dark whitespace-nowrap"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />

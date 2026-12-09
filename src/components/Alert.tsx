@@ -1,6 +1,8 @@
 import React from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 
+import { formatFirestoreErrorMessage } from '../lib/firestoreErrors';
+
 export type AlertVariant = 'info' | 'success' | 'warning' | 'error';
 
 interface AlertProps {
@@ -44,6 +46,10 @@ export function Alert({
 }: AlertProps) {
   const style = ALERT_STYLES[variant];
   const Icon = style.icon;
+  const displayMessage =
+    message && variant === 'error'
+      ? formatFirestoreErrorMessage(new Error(message), message)
+      : message;
 
   return (
     <div
@@ -54,7 +60,7 @@ export function Alert({
         <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <div className="min-w-0 space-y-0.5">
           {title && <p className="font-semibold">{title}</p>}
-          {message && <p>{message}</p>}
+          {displayMessage && <p>{displayMessage}</p>}
           {children}
         </div>
       </div>

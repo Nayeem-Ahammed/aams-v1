@@ -12,6 +12,7 @@ import {
   type RecentActivityItem,
 } from '../../services/adminDashboardService';
 import { AcademicDataManagementSection } from '../../components/admin/AcademicDataManagementSection';
+import { LegacyDataImportSection } from '../../components/admin/LegacyDataImportSection';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
@@ -495,6 +496,9 @@ export function AdminDashboardPage() {
 
       {/* Student Academic Data Management */}
       <AcademicDataManagementSection />
+
+      {/* One-Time Legacy Browser Data Import */}
+      <LegacyDataImportSection onImportComplete={loadDashboard} />
     </div>
   );
 }

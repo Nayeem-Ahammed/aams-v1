@@ -1,4 +1,5 @@
 import { AlertCircle } from 'lucide-react';
+import { formatFirestoreErrorMessage } from '../lib/firestoreErrors';
 import { Button } from './Button';
 
 export function ErrorState({
@@ -8,6 +9,7 @@ export function ErrorState({
   message: string;
   onRetry?: () => void;
 }) {
+  const displayMessage = formatFirestoreErrorMessage(new Error(message), message);
   return (
     <div
       role="alert"
@@ -15,7 +17,7 @@ export function ErrorState({
     >
       <div className="flex items-center gap-2">
         <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="font-medium">{message}</span>
+        <span className="font-medium">{displayMessage}</span>
       </div>
       {onRetry && (
         <Button variant="secondary" onClick={onRetry} className="min-h-[34px] px-3 py-1 text-xs">

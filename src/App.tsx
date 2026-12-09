@@ -3,7 +3,9 @@ import { PublicLayout } from './layouts/PublicLayout';
 import { ApplicantLayout } from './layouts/ApplicantLayout';
 import { AdminLayout } from './layouts/AdminLayout';
 import { GuestOnly, RoleGuard } from './components/RoleGuard';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider } from './components/Toast';
+import { FirebaseProvider } from './contexts/FirebaseContext';
 
 import { LandingPage } from './pages/public/LandingPage';
 import { PublicEligibilityPage } from './pages/public/PublicEligibilityPage';
@@ -77,9 +79,11 @@ function AdminShell() {
 
 export default function App() {
   return (
-    <ToastProvider>
-      <BrowserRouter>
-        <Routes>
+    <ErrorBoundary>
+      <FirebaseProvider>
+        <ToastProvider>
+          <BrowserRouter>
+            <Routes>
           {/* Public Routes */}
           <Route element={<PublicShell />}>
             <Route path="/" element={<LandingPage />} />
@@ -172,8 +176,10 @@ export default function App() {
               </PublicLayout>
             }
           />
-        </Routes>
-      </BrowserRouter>
-    </ToastProvider>
+            </Routes>
+          </BrowserRouter>
+        </ToastProvider>
+      </FirebaseProvider>
+    </ErrorBoundary>
   );
 }

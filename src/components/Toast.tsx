@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
+import { formatFirestoreErrorMessage } from '../lib/firestoreErrors';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -74,7 +75,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const showToast = useCallback(
     ({ type = 'info', title, message, durationMs = 5000 }: ToastInput) => {
       const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev, { id, type, title, message }]);
+      const formattedMessage =
+        type === 'error' ? formatFirestoreErrorMessage(new Error(message), message) : message;
+      setToasts((prev) => [...prev, { id, type, title, message: formattedMessage }]);
 
       if (durationMs > 0) {
         const timerId = window.setTimeout(() => {

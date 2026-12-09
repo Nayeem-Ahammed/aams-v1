@@ -1,10 +1,10 @@
-// DEV-ONLY: Demo data generator for Phase 1 localStorage prototype; removed in Phase 2.
+// DEV-ONLY: Demo data generator for DEV pages & test suites.
 import { MAX_DEMO_APPLICANTS_PER_BATCH } from '../data/examRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
   initializeSeedData,
-  setCollection,
   simulatedDelay,
 } from '../data/store';
 import type {
@@ -228,12 +228,14 @@ export const demoDataService = {
       });
     }
 
-    setCollection(AAMS_STORAGE_KEYS.USERS, [...users, ...newUsers]);
-    setCollection(AAMS_STORAGE_KEYS.APPLICANTS, [...applicants, ...newApplicants]);
-    setCollection(AAMS_STORAGE_KEYS.ACADEMIC_RECORDS, [...records, ...newRecords]);
-    setCollection(AAMS_STORAGE_KEYS.APPLICATIONS, [...applications, ...newApps]);
-    setCollection(AAMS_STORAGE_KEYS.DOCUMENTS, [...documents, ...newDocs]);
-    setCollection(AAMS_STORAGE_KEYS.PAYMENTS, [...payments, ...newPayments]);
+    await commitCollectionsAtomically([
+      { key: AAMS_STORAGE_KEYS.USERS, value: [...users, ...newUsers] },
+      { key: AAMS_STORAGE_KEYS.APPLICANTS, value: [...applicants, ...newApplicants] },
+      { key: AAMS_STORAGE_KEYS.ACADEMIC_RECORDS, value: [...records, ...newRecords] },
+      { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: [...applications, ...newApps] },
+      { key: AAMS_STORAGE_KEYS.DOCUMENTS, value: [...documents, ...newDocs] },
+      { key: AAMS_STORAGE_KEYS.PAYMENTS, value: [...payments, ...newPayments] },
+    ]);
 
     return {
       createdCount: count,
@@ -273,57 +275,63 @@ export const demoDataService = {
         .map((u) => u.id)
     );
 
-    setCollection(
-      AAMS_STORAGE_KEYS.USERS,
-      getCollection<User>(AAMS_STORAGE_KEYS.USERS).filter((u) => !u.isDemo)
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.APPLICANTS,
-      getCollection<Applicant>(AAMS_STORAGE_KEYS.APPLICANTS).filter((a) => !a.isDemo)
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.ACADEMIC_RECORDS,
-      getCollection<AcademicRecord>(AAMS_STORAGE_KEYS.ACADEMIC_RECORDS).filter(
-        (r) => !r.isDemo
-      )
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.APPLICATIONS,
-      getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS).filter((a) => !a.isDemo)
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.DOCUMENTS,
-      getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS).filter((d) => !d.isDemo)
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.PAYMENTS,
-      getCollection<Payment>(AAMS_STORAGE_KEYS.PAYMENTS).filter((p) => !p.isDemo)
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.ADMIT_CARDS,
-      getCollection<AdmitCard>(AAMS_STORAGE_KEYS.ADMIT_CARDS).filter((c) => !c.isDemo)
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.SEAT_PLANS,
-      getCollection<SeatPlan>(AAMS_STORAGE_KEYS.SEAT_PLANS).filter((s) => !s.isDemo)
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.EXAM_MARKS,
-      getCollection<ExamMarks>(AAMS_STORAGE_KEYS.EXAM_MARKS).filter((m) => !m.isDemo)
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.RESULTS,
-      getCollection<Result>(AAMS_STORAGE_KEYS.RESULTS).filter((r) => !r.isDemo)
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.MERIT_LISTS,
-      getCollection<MeritList>(AAMS_STORAGE_KEYS.MERIT_LISTS).filter((ml) => !ml.isDemo)
-    );
-    setCollection(
-      AAMS_STORAGE_KEYS.NOTIFICATIONS,
-      getCollection<Notification>(AAMS_STORAGE_KEYS.NOTIFICATIONS).filter(
-        (n) => !demoUserIds.has(n.userId)
-      )
-    );
+    await commitCollectionsAtomically([
+      {
+        key: AAMS_STORAGE_KEYS.USERS,
+        value: getCollection<User>(AAMS_STORAGE_KEYS.USERS).filter((u) => !u.isDemo),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.APPLICANTS,
+        value: getCollection<Applicant>(AAMS_STORAGE_KEYS.APPLICANTS).filter((a) => !a.isDemo),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.ACADEMIC_RECORDS,
+        value: getCollection<AcademicRecord>(AAMS_STORAGE_KEYS.ACADEMIC_RECORDS).filter(
+          (r) => !r.isDemo
+        ),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.APPLICATIONS,
+        value: getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS).filter(
+          (a) => !a.isDemo
+        ),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.DOCUMENTS,
+        value: getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS).filter((d) => !d.isDemo),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.PAYMENTS,
+        value: getCollection<Payment>(AAMS_STORAGE_KEYS.PAYMENTS).filter((p) => !p.isDemo),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.ADMIT_CARDS,
+        value: getCollection<AdmitCard>(AAMS_STORAGE_KEYS.ADMIT_CARDS).filter((c) => !c.isDemo),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.SEAT_PLANS,
+        value: getCollection<SeatPlan>(AAMS_STORAGE_KEYS.SEAT_PLANS).filter((s) => !s.isDemo),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.EXAM_MARKS,
+        value: getCollection<ExamMarks>(AAMS_STORAGE_KEYS.EXAM_MARKS).filter((m) => !m.isDemo),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.RESULTS,
+        value: getCollection<Result>(AAMS_STORAGE_KEYS.RESULTS).filter((r) => !r.isDemo),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.MERIT_LISTS,
+        value: getCollection<MeritList>(AAMS_STORAGE_KEYS.MERIT_LISTS).filter(
+          (ml) => !ml.isDemo
+        ),
+      },
+      {
+        key: AAMS_STORAGE_KEYS.NOTIFICATIONS,
+        value: getCollection<Notification>(AAMS_STORAGE_KEYS.NOTIFICATIONS).filter(
+          (n) => !demoUserIds.has(n.userId)
+        ),
+      },
+    ]);
   },
 };

@@ -72,6 +72,7 @@ export function buildLiveApplicationMilestones(
 
   const hasAcademicRecord = Boolean(academicRecord || verification);
   const status = application?.status;
+  const appQuery = application?.id ? `?applicationId=${encodeURIComponent(application.id)}` : '';
 
   const submittedOrLater = Boolean(status && status !== 'DRAFT');
   const docsError = status === 'DOC_EXCEPTION' || status === 'DOCUMENTS_REJECTED';
@@ -180,7 +181,7 @@ export function buildLiveApplicationMilestones(
         : undefined,
       actionTo: hasAcademicRecord
         ? application
-          ? '/applicant/application'
+          ? `/applicant/application${appQuery}`
           : '/applicant/eligibility'
         : undefined,
     },
@@ -223,7 +224,7 @@ export function buildLiveApplicationMilestones(
           : docsDone
             ? 'View Documents'
             : undefined,
-      actionTo: submittedOrLater ? '/applicant/documents' : undefined,
+      actionTo: submittedOrLater ? `/applicant/documents${appQuery}` : undefined,
     },
     {
       id: 'payment',
@@ -264,7 +265,7 @@ export function buildLiveApplicationMilestones(
           : paymentDone
             ? 'View Payment Receipt'
             : undefined,
-      actionTo: docsDone || paymentDone || paymentError ? '/applicant/payment' : undefined,
+      actionTo: docsDone || paymentDone || paymentError ? `/applicant/payment${appQuery}` : undefined,
     },
     {
       id: 'confirmed',
@@ -281,7 +282,7 @@ export function buildLiveApplicationMilestones(
           ? `${application.applicationNo}${paidPayment ? ` · Invoice ${paidPayment.invoiceNo}` : ''}`
           : undefined,
       actionLabel: paymentDone ? 'View Payment Receipt' : undefined,
-      actionTo: paymentDone ? '/applicant/payment' : undefined,
+      actionTo: paymentDone ? `/applicant/payment${appQuery}` : undefined,
     },
     {
       id: 'admit-card',
@@ -315,7 +316,7 @@ export function buildLiveApplicationMilestones(
           : undefined,
       actionTo:
         admitIssuedOrLater || status === 'CONFIRMED'
-          ? '/applicant/admit-card'
+          ? `/applicant/admit-card${appQuery}`
           : undefined,
     },
     {
@@ -348,7 +349,7 @@ export function buildLiveApplicationMilestones(
         : admitIssuedOrLater
           ? 'Check Seat Plan'
           : undefined,
-      actionTo: seatPublished || admitIssuedOrLater ? '/applicant/seat-plan' : undefined,
+      actionTo: seatPublished || admitIssuedOrLater ? `/applicant/seat-plan${appQuery}` : undefined,
     },
     {
       id: 'result',
@@ -384,7 +385,7 @@ export function buildLiveApplicationMilestones(
         : seatPublished
           ? 'Check Result Page'
           : undefined,
-      actionTo: resultPublished || seatPublished ? '/applicant/result' : undefined,
+      actionTo: resultPublished || seatPublished ? `/applicant/result${appQuery}` : undefined,
     },
   ];
 }

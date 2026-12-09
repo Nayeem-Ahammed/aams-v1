@@ -2,12 +2,9 @@ import { isApiMode } from '../config/dataSource';
 import { normalizeResultConfig } from '../data/resultRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import type {
@@ -78,24 +75,6 @@ function roundTwoDecimals(value: number): number {
 
 function isMarksEligibleStatus(status: Application['status']): boolean {
   return status === 'SEAT_ASSIGNED' || status === 'RESULT_PUBLISHED';
-}
-
-function commitMarksAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-  try {
-    writes.forEach(({ key, value }) => setCollection(key, value));
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 function validateAndParseSectionScores(
@@ -406,7 +385,7 @@ export const marksService = {
       ml.programId === programId ? { ...ml, marksUpdatedAt: now } : ml
     );
 
-    commitMarksAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.EXAM_MARKS, value: nextMarks },
       { key: AAMS_STORAGE_KEYS.MERIT_LISTS, value: nextMeritLists },
     ]);
@@ -497,7 +476,7 @@ export const marksService = {
       ml.programId === programId ? { ...ml, marksUpdatedAt: now } : ml
     );
 
-    commitMarksAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.EXAM_MARKS, value: nextMarks },
       { key: AAMS_STORAGE_KEYS.MERIT_LISTS, value: nextMeritLists },
     ]);
@@ -702,7 +681,7 @@ export const marksService = {
       ml.programId === programId ? { ...ml, marksUpdatedAt: now } : ml
     );
 
-    commitMarksAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.EXAM_MARKS, value: Array.from(byAppId.values()) },
       { key: AAMS_STORAGE_KEYS.MERIT_LISTS, value: nextMeritLists },
     ]);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Printer } from 'lucide-react';
 import {
   Alert,
@@ -35,8 +35,11 @@ function formatDateTime(iso?: string): string {
 
 export function ApplicantResultPage() {
   const mountedRef = useRef(true);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedAppId = searchParams.get('applicationId') ?? undefined;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [resultViews, setResultViews] = useState<ApplicantResultView[]>([]);
   const [resultView, setResultView] = useState<ApplicantResultView | null>(null);
 
   useEffect(() => {
@@ -62,6 +65,7 @@ export function ApplicantResultPage() {
       const applicant = await applicantProfileService.getApplicantByUserId(user.id);
       if (!mountedRef.current) return;
       if (!applicant) {
+        setResultViews([]);
         setResultView({
           state: 'LOCKED',
           application: null,
@@ -74,9 +78,17 @@ export function ApplicantResultPage() {
         return;
       }
 
-      const view = await resultService.getMyResult(applicant.id);
+      const views = await resultService.getMyResults(applicant.id);
       if (!mountedRef.current) return;
-      setResultView(view);
+      setResultViews(views);
+
+      const selected =
+        (requestedAppId ? views.find((v) => v.application?.id === requestedAppId) : undefined) ??
+        views.find((v) => v.state === 'PUBLISHED') ??
+        views[0] ??
+        (await resultService.getMyResult(applicant.id, requestedAppId));
+      if (!mountedRef.current) return;
+      setResultView(selected);
       setLoading(false);
     } catch (err) {
       if (mountedRef.current) {
@@ -84,7 +96,7 @@ export function ApplicantResultPage() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [requestedAppId]);
 
   useEffect(() => {
     void loadResult();
@@ -109,6 +121,35 @@ export function ApplicantResultPage() {
     return <ErrorState message={error} onRetry={() => void loadResult()} />;
   }
 
+  const unitSwitcher =
+    resultViews.length > 1 ? (
+      <div
+        role="group"
+        aria-label="Select application unit"
+        className="flex flex-wrap items-center gap-2 aams-no-print"
+      >
+        <span className="text-xs font-semibold text-cou-text-muted">Unit Application:</span>
+        {resultViews.map((v) => {
+          if (!v.application) return null;
+          const active = resultView?.application?.id === v.application.id;
+          return (
+            <button
+              key={v.application.id}
+              type="button"
+              onClick={() => setSearchParams({ applicationId: v.application!.id })}
+              className={`min-h-[34px] rounded-[4px] border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                active
+                  ? 'border-cou-blue bg-cou-blue text-white'
+                  : 'border-cou-border bg-white text-cou-text-main hover:border-cou-blue hover:text-cou-blue'
+              }`}
+            >
+              {v.program ? `Unit ${v.program.unitCode}` : v.application.applicationNo}
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
+
   if (!resultView || resultView.state !== 'PUBLISHED' || !resultView.result) {
     const app = resultView?.application ?? null;
     const examDate = resultView?.examDate ?? resultView?.program?.examDate ?? null;
@@ -132,6 +173,8 @@ export function ApplicantResultPage() {
             </p>
           )}
         </header>
+
+        {unitSwitcher}
 
         <Alert
           variant="info"
@@ -191,6 +234,8 @@ export function ApplicantResultPage() {
           </Button>
         </div>
       </header>
+
+      {unitSwitcher}
 
       <article
         aria-label="Official Admission Test Result"

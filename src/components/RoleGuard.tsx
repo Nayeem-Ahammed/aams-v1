@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { isApiMode } from '../config/dataSource';
+import { useFirebaseAuth } from '../contexts/FirebaseContext';
 import type { User, UserRole } from '../data/types';
 import { registerUnauthorizedHandler } from '../lib/apiClient';
 import { authService, clearCachedApiUser } from '../services/authService';
 import { sessionService } from '../services/sessionService';
+import { ErrorState } from './ErrorState';
 import { LoadingState } from './LoadingState';
 
 export interface RoleGuardDecision {
@@ -58,8 +61,12 @@ export function RoleGuard({
   children: React.ReactNode;
 }) {
   const navigate = useNavigate();
-  const [state, setState] = useState<GuardState>({
-    checking: true,
+  const apiMode = isApiMode();
+  const { authReady, hydrating, hydrationError, currentUser, refreshCloudState } =
+    useFirebaseAuth();
+
+  const [apiState, setApiState] = useState<GuardState>({
+    checking: apiMode,
     user: null,
     redirectTo: null,
   });
@@ -75,6 +82,7 @@ export function RoleGuard({
   }, [navigate, role]);
 
   useEffect(() => {
+    if (!apiMode) return;
     let active = true;
     sessionService
       .getSessionUser()
@@ -85,7 +93,7 @@ export function RoleGuard({
           await authService.logout();
         }
         if (active) {
-          setState({
+          setApiState({
             checking: false,
             user: decision.allow ? user : null,
             redirectTo: decision.redirectTo,
@@ -96,16 +104,50 @@ export function RoleGuard({
         if (active) {
           clearCachedApiUser();
           const decision = resolveRoleGuardDecision(null, role);
-          setState({ checking: false, user: null, redirectTo: decision.redirectTo });
+          setApiState({ checking: false, user: null, redirectTo: decision.redirectTo });
         }
       });
 
     return () => {
       active = false;
     };
-  }, [role]);
+  }, [apiMode, role]);
 
-  if (state.checking) {
+  if (!apiMode) {
+    if (!authReady || hydrating) {
+      return (
+        <div className="mx-auto max-w-4xl p-6">
+          <LoadingState rows={4} label="Loading account & Firestore data..." />
+        </div>
+      );
+    }
+
+    if (hydrationError) {
+      return (
+        <div className="mx-auto max-w-4xl p-6">
+          <ErrorState
+            message={hydrationError}
+            onRetry={() => void refreshCloudState()}
+          />
+        </div>
+      );
+    }
+
+    const decision = resolveRoleGuardDecision(currentUser, role);
+    if (decision.clearSession) {
+      void authService.logout();
+      return <Navigate to="/login" replace />;
+    }
+    if (decision.redirectTo) {
+      return <Navigate to={decision.redirectTo} replace />;
+    }
+    if (!decision.allow) {
+      return <Navigate to={role === 'ADMIN' ? '/admin/login' : '/login'} replace />;
+    }
+    return <>{children}</>;
+  }
+
+  if (apiState.checking) {
     return (
       <div className="mx-auto max-w-4xl p-6">
         <LoadingState rows={4} label="Checking access..." />
@@ -113,11 +155,11 @@ export function RoleGuard({
     );
   }
 
-  if (state.redirectTo) {
-    return <Navigate to={state.redirectTo} replace />;
+  if (apiState.redirectTo) {
+    return <Navigate to={apiState.redirectTo} replace />;
   }
 
-  if (!state.user) {
+  if (!apiState.user) {
     return <Navigate to={role === 'ADMIN' ? '/admin/login' : '/login'} replace />;
   }
 
@@ -125,12 +167,15 @@ export function RoleGuard({
 }
 
 export function GuestOnly({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<{ checking: boolean; user: User | null }>({
-    checking: true,
+  const apiMode = isApiMode();
+  const { authReady, hydrating, currentUser } = useFirebaseAuth();
+  const [apiState, setApiState] = useState<{ checking: boolean; user: User | null }>({
+    checking: apiMode,
     user: null,
   });
 
   useEffect(() => {
+    if (!apiMode) return;
     let active = true;
     sessionService
       .getSessionUser()
@@ -138,21 +183,42 @@ export function GuestOnly({ children }: { children: React.ReactNode }) {
         if (!active) return;
         if (user && !user.isActive) {
           await authService.logout();
-          if (active) setState({ checking: false, user: null });
+          if (active) setApiState({ checking: false, user: null });
           return;
         }
-        setState({ checking: false, user });
+        setApiState({ checking: false, user });
       })
       .catch(() => {
-        if (active) setState({ checking: false, user: null });
+        if (active) setApiState({ checking: false, user: null });
       });
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [apiMode]);
 
-  if (state.checking) {
+  if (!apiMode) {
+    if (!authReady || hydrating) {
+      return (
+        <div className="mx-auto max-w-md p-8">
+          <LoadingState rows={3} label="Checking session..." />
+        </div>
+      );
+    }
+    if (currentUser && currentUser.isActive) {
+      return (
+        <Navigate
+          to={
+            currentUser.role === 'ADMIN' ? '/admin/dashboard' : '/applicant/dashboard'
+          }
+          replace
+        />
+      );
+    }
+    return <>{children}</>;
+  }
+
+  if (apiState.checking) {
     return (
       <div className="mx-auto max-w-md p-8">
         <LoadingState rows={3} label="Checking session..." />
@@ -160,10 +226,10 @@ export function GuestOnly({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (state.user) {
+  if (apiState.user) {
     return (
       <Navigate
-        to={state.user.role === 'ADMIN' ? '/admin/dashboard' : '/applicant/dashboard'}
+        to={apiState.user.role === 'ADMIN' ? '/admin/dashboard' : '/applicant/dashboard'}
         replace
       />
     );

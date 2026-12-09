@@ -1,6 +1,12 @@
 import { isApiMode } from '../config/dataSource';
 import type { Applicant, Application, Notification, UserRole } from '../data/types';
-import { AAMS_STORAGE_KEYS, getCollection, getStorageItem } from '../data/store';
+import {
+  AAMS_STORAGE_KEYS,
+  getCollection,
+  getStorageItem,
+  isInTestLocalMode,
+} from '../data/store';
+import { getActiveMemoryUser } from './firestoreRepository';
 
 interface StoredSession {
   userId: string;
@@ -8,6 +14,12 @@ interface StoredSession {
 }
 
 function getActiveSessionSync(): StoredSession | null {
+  if (!isInTestLocalMode()) {
+    const active = getActiveMemoryUser();
+    if (!active) return null;
+    return { userId: active.id, role: active.role };
+  }
+
   try {
     const raw = getStorageItem(AAMS_STORAGE_KEYS.SESSION);
     if (!raw) return null;
@@ -69,7 +81,9 @@ export function assertAdminOrNoApplicantRestriction(): void {
   if (isApiMode()) return;
   const session = getActiveSessionSync();
   if (session?.role === 'APPLICANT') {
-    throw new Error('Access denied: applicants cannot list other applicants or cycle applications.');
+    throw new Error(
+      'Access denied: applicants cannot list other applicants or cycle applications.'
+    );
   }
 }
 

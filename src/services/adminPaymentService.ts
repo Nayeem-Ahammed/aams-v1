@@ -7,12 +7,9 @@ import {
 } from '../data/paymentRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import { isApiMode } from '../config/dataSource';
@@ -109,27 +106,6 @@ export interface AdminPaymentSummaryTotals {
   paidCount: number;
   pendingCount: number;
   failedCount: number;
-}
-
-function commitAdminPaymentAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-
-  try {
-    writes.forEach(({ key, value }) => {
-      setCollection(key, value);
-    });
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 function getEffectivePaymentDate(payment: Payment): string {
@@ -665,7 +641,7 @@ export const adminPaymentService = {
       });
     }
 
-    commitAdminPaymentAtomically([
+    await commitCollectionsAtomically([
       {
         key: AAMS_STORAGE_KEYS.PAYMENTS,
         value: payments.map((p) => (p.id === paymentId ? updatedPayment : p)),
@@ -806,7 +782,7 @@ export const adminPaymentService = {
       });
     }
 
-    commitAdminPaymentAtomically([
+    await commitCollectionsAtomically([
       {
         key: AAMS_STORAGE_KEYS.PAYMENTS,
         value: payments.map((p) => (p.id === paymentId ? updatedPayment : p)),

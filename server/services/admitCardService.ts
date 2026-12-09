@@ -726,4 +726,20 @@ export const serverAdmitCardService = {
       seat,
     };
   },
+
+  async getMyAdmitCards(
+    repos: ServerRepositories,
+    applicantId: string
+  ): Promise<ServerApplicantAdmitCardView[]> {
+    const applications = await repos.applications.find(
+      (a) => a.applicantId === applicantId
+    );
+    if (applications.length === 0) return [];
+    const results = await Promise.all(
+      applications.map((app) =>
+        this.getMyAdmitCard(repos, applicantId, app.id).catch(() => null)
+      )
+    );
+    return results.filter((v): v is ServerApplicantAdmitCardView => v !== null);
+  },
 };

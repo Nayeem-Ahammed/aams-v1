@@ -2,12 +2,9 @@ import { isApiMode } from '../config/dataSource';
 import { MIN_UNPUBLISH_SEAT_PLAN_REASON_LENGTH } from '../data/examRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import type {
@@ -137,27 +134,6 @@ function isSeatPublished(seat: SeatPlan): boolean {
 
 function normalizeSlot(examDate: string, examTime: string): string {
   return `${examDate.trim()}__${examTime.trim().toLowerCase()}`;
-}
-
-function commitSeatCollectionsAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-
-  try {
-    writes.forEach(({ key, value }) => {
-      setCollection(key, value);
-    });
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 function escapeCsvCell(value: string | number): string {
@@ -574,7 +550,7 @@ export const seatPlanService = {
       });
     }
 
-    commitSeatCollectionsAtomically(writes);
+    await commitCollectionsAtomically(writes);
 
     return {
       programId,
@@ -705,7 +681,7 @@ export const seatPlanService = {
       createdAt: now,
     };
 
-    commitSeatCollectionsAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.SEAT_PLANS, value: nextSeats },
       { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApplications },
       {
@@ -808,7 +784,7 @@ export const seatPlanService = {
       createdAt: now,
     };
 
-    commitSeatCollectionsAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.SEAT_PLANS, value: nextSeats },
       { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApplications },
       { key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [auditEntry, ...auditLogs] },
@@ -1007,8 +983,10 @@ export const seatPlanService = {
 
   async getMySeats(applicantId: string): Promise<ApplicantSeatView[]> {
     if (isApiMode()) {
-      const single = await this.getMySeat(applicantId).catch(() => null);
-      return single && single.application ? [single] : [];
+      const res = await apiRequest<{ seatPlans: ApplicantSeatView[] }>(
+        '/api/applicant/seat-plans'
+      );
+      return res.seatPlans;
     }
 
     initializeSeedData();

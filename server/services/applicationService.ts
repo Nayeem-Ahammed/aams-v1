@@ -16,23 +16,45 @@ import type { ServerRepositories } from '../repositories/index.ts';
 import { badRequest, conflict, forbidden, notFound } from '../utils/AppError.ts';
 import { withTransactionLock } from '../utils/mutex.ts';
 import { academicVerificationService } from './academicVerificationService.ts';
+import { autoAttachSavedDocumentsOnServer } from './documentService.ts';
 
-function buildInitialFormSnapshot(applicant: Applicant): ApplicationFormData {
+function buildInitialFormSnapshot(
+  applicant: Applicant,
+  priorApplications: Application[] = []
+): ApplicationFormData {
+  const latestPriorSnapshot = [...priorApplications]
+    .filter((a) => Boolean(a.formSnapshot))
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0]?.formSnapshot;
+
   return {
-    dateOfBirth: applicant.dateOfBirth || '',
-    gender: applicant.gender || '',
-    nationality: applicant.nationality || 'Bangladeshi',
-    religion: applicant.religion || '',
-    bloodGroup: applicant.bloodGroup || '',
-    fatherName: applicant.fatherName || applicant.guardianName || '',
-    motherName: applicant.motherName || '',
-    guardianPhone: applicant.guardianPhone || '',
-    guardianOccupation: applicant.guardianOccupation || '',
-    presentAddress: applicant.presentAddress || applicant.address || '',
-    permanentAddress: applicant.permanentAddress || applicant.address || '',
-    sameAsPresentAddress: applicant.sameAsPresentAddress ?? false,
-    district: applicant.district || '',
-    quota: applicant.quota && applicant.quota !== 'General' ? applicant.quota : 'None',
+    dateOfBirth: applicant.dateOfBirth || latestPriorSnapshot?.dateOfBirth || '',
+    gender: applicant.gender || latestPriorSnapshot?.gender || '',
+    nationality: applicant.nationality || latestPriorSnapshot?.nationality || 'Bangladeshi',
+    religion: applicant.religion || latestPriorSnapshot?.religion || '',
+    bloodGroup: applicant.bloodGroup || latestPriorSnapshot?.bloodGroup || '',
+    fatherName:
+      applicant.fatherName || applicant.guardianName || latestPriorSnapshot?.fatherName || '',
+    motherName: applicant.motherName || latestPriorSnapshot?.motherName || '',
+    guardianPhone: applicant.guardianPhone || latestPriorSnapshot?.guardianPhone || '',
+    guardianOccupation:
+      applicant.guardianOccupation || latestPriorSnapshot?.guardianOccupation || '',
+    presentAddress:
+      applicant.presentAddress ||
+      applicant.address ||
+      latestPriorSnapshot?.presentAddress ||
+      '',
+    permanentAddress:
+      applicant.permanentAddress ||
+      applicant.address ||
+      latestPriorSnapshot?.permanentAddress ||
+      '',
+    sameAsPresentAddress:
+      applicant.sameAsPresentAddress ?? latestPriorSnapshot?.sameAsPresentAddress ?? false,
+    district: applicant.district || latestPriorSnapshot?.district || '',
+    quota:
+      applicant.quota && applicant.quota !== 'General'
+        ? applicant.quota
+        : latestPriorSnapshot?.quota || 'None',
   };
 }
 
@@ -226,6 +248,7 @@ export const serverApplicationService = {
         }
 
         const now = new Date().toISOString();
+        const priorApplicantApps = allApps.filter((a) => a.applicantId === applicantId);
         const newApplication: Application = {
           id: `app_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
           applicantId,
@@ -236,7 +259,7 @@ export const serverApplicationService = {
           applicationNo: generateApplicationNo(allApps, cycle),
           status: 'DRAFT',
           eligibilityStatus: 'ELIGIBLE',
-          formSnapshot: buildInitialFormSnapshot(applicant),
+          formSnapshot: buildInitialFormSnapshot(applicant, priorApplicantApps),
           createdAt: now,
           updatedAt: now,
         };
@@ -369,7 +392,7 @@ export const serverApplicationService = {
   ): Promise<Application> {
     return withTransactionLock(`application:${applicationId}`, async () => {
       return repos.store.withSnapshotRollback(
-        ['applications', 'applicants', 'notifications'],
+        ['applications', 'applicants', 'documents', 'notifications'],
         async () => {
           const existing = await repos.applications.getById(applicationId);
           if (!existing) {
@@ -436,7 +459,7 @@ export const serverApplicationService = {
           const now = new Date().toISOString();
           const normalizedForm = normalizeFormSnapshot(form);
 
-          const updatedApp = await repos.applications.update(applicationId, {
+          let updatedApp = await repos.applications.update(applicationId, {
             status: 'SUBMITTED',
             eligibilityStatus: 'ELIGIBLE',
             formSnapshot: normalizedForm,
@@ -449,9 +472,13 @@ export const serverApplicationService = {
             applyFormToApplicant(applicant, normalizedForm)
           );
 
+          await autoAttachSavedDocumentsOnServer(repos, appEnv, updatedApp);
+          updatedApp = (await repos.applications.getById(applicationId)) ?? updatedApp;
+
           const submittedNotification: Notification = {
             id: `notif_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
             userId: user.id,
+            applicationId: updatedApp.id,
             title: 'Application submitted',
             message: `Your application ${updatedApp.applicationNo} for Unit ${program.unitCode} (${program.name}) has been submitted.`,
             isRead: false,

@@ -1386,7 +1386,8 @@ export const serverResultService = {
 
   async getMyResult(
     repos: ServerRepositories,
-    applicantId: string
+    applicantId: string,
+    applicationId?: string
   ): Promise<ServerApplicantResultResponse> {
     const applications = await repos.applications.find(
       (a) => a.applicantId === applicantId
@@ -1403,16 +1404,37 @@ export const serverResultService = {
       };
     }
 
-    const application = applications[0];
-    const [program, admitCards, applicantResults] = await Promise.all([
-      repos.programs.getById(application.programId),
-      repos.admitCards.find((c) => c.applicationId === application.id),
-      repos.results.find((r) => r.applicationId === application.id),
+    const [allAdmitCards, allApplicantResults] = await Promise.all([
+      repos.admitCards.find((c) => c.applicantId === applicantId),
+      repos.results.find((r) => r.applicantId === applicantId),
     ]);
 
+    const application = applicationId
+      ? applications.find((a) => a.id === applicationId) ?? null
+      : applications.find(
+          (a) =>
+            a.status === 'RESULT_PUBLISHED' &&
+            allApplicantResults.some((r) => r.applicationId === a.id && r.isPublished)
+        ) ??
+        applications.find((a) => allAdmitCards.some((c) => c.applicationId === a.id)) ??
+        applications[0];
+
+    if (!application) {
+      return {
+        published: false,
+        state: 'LOCKED',
+        application: null,
+        program: null,
+        admitCard: null,
+        examDate: null,
+        result: null,
+      };
+    }
+
+    const program = await repos.programs.getById(application.programId);
     const publicProgram = program ? toPublicProgram(program) : null;
-    const admitCard = admitCards[0] ?? null;
-    const myResult = applicantResults[0];
+    const admitCard = allAdmitCards.find((c) => c.applicationId === application.id) ?? null;
+    const myResult = allApplicantResults.find((r) => r.applicationId === application.id);
 
     // Strict privacy: never reveal marks, total, grade, GPA, or rank before publish
     if (
@@ -1496,5 +1518,18 @@ export const serverResultService = {
         prototypeNote: RESULT_PROTOTYPE_NOTE,
       },
     };
+  },
+
+  async getMyResults(
+    repos: ServerRepositories,
+    applicantId: string
+  ): Promise<ServerApplicantResultResponse[]> {
+    const applications = await repos.applications.find(
+      (a) => a.applicantId === applicantId
+    );
+    if (applications.length === 0) return [];
+    return Promise.all(
+      applications.map((app) => this.getMyResult(repos, applicantId, app.id))
+    );
   },
 };

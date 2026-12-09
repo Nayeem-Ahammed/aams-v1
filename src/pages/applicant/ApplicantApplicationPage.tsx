@@ -121,32 +121,50 @@ function formatDateTime(iso?: string): string {
 
 function initialFormFromData(
   app: Application,
-  applicant: Applicant
+  applicant: Applicant,
+  allApps: Application[] = []
 ): ApplicationFormData {
   const snap = app.formSnapshot;
+  const priorSnap = allApps
+    .filter((a) => a.id !== app.id && Boolean(a.formSnapshot))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.formSnapshot;
+
   return {
-    dateOfBirth: snap?.dateOfBirth ?? applicant.dateOfBirth ?? '',
-    gender: snap?.gender ?? applicant.gender ?? '',
-    nationality: snap?.nationality ?? applicant.nationality ?? 'Bangladeshi',
-    religion: snap?.religion ?? applicant.religion ?? '',
-    bloodGroup: snap?.bloodGroup ?? applicant.bloodGroup ?? '',
-    fatherName: snap?.fatherName ?? applicant.fatherName ?? applicant.guardianName ?? '',
-    motherName: snap?.motherName ?? applicant.motherName ?? '',
-    guardianPhone: snap?.guardianPhone ?? applicant.guardianPhone ?? '',
-    guardianOccupation: snap?.guardianOccupation ?? applicant.guardianOccupation ?? '',
-    presentAddress: snap?.presentAddress ?? applicant.presentAddress ?? applicant.address ?? '',
-    permanentAddress: snap?.permanentAddress ?? applicant.permanentAddress ?? applicant.address ?? '',
-    sameAsPresentAddress: snap?.sameAsPresentAddress ?? applicant.sameAsPresentAddress ?? false,
-    district: snap?.district ?? applicant.district ?? '',
+    dateOfBirth: snap?.dateOfBirth || priorSnap?.dateOfBirth || applicant.dateOfBirth || '',
+    gender: snap?.gender || priorSnap?.gender || applicant.gender || '',
+    nationality:
+      snap?.nationality || priorSnap?.nationality || applicant.nationality || 'Bangladeshi',
+    religion: snap?.religion ?? priorSnap?.religion ?? applicant.religion ?? '',
+    bloodGroup: snap?.bloodGroup ?? priorSnap?.bloodGroup ?? applicant.bloodGroup ?? '',
+    fatherName:
+      snap?.fatherName || priorSnap?.fatherName || applicant.fatherName || applicant.guardianName || '',
+    motherName: snap?.motherName || priorSnap?.motherName || applicant.motherName || '',
+    guardianPhone:
+      snap?.guardianPhone || priorSnap?.guardianPhone || applicant.guardianPhone || '',
+    guardianOccupation:
+      snap?.guardianOccupation ?? priorSnap?.guardianOccupation ?? applicant.guardianOccupation ?? '',
+    presentAddress:
+      snap?.presentAddress || priorSnap?.presentAddress || applicant.presentAddress || applicant.address || '',
+    permanentAddress:
+      snap?.permanentAddress ||
+      priorSnap?.permanentAddress ||
+      applicant.permanentAddress ||
+      applicant.address ||
+      '',
+    sameAsPresentAddress:
+      snap?.sameAsPresentAddress ?? priorSnap?.sameAsPresentAddress ?? applicant.sameAsPresentAddress ?? false,
+    district: snap?.district || priorSnap?.district || applicant.district || '',
     quota:
-      snap?.quota ??
+      snap?.quota ||
+      priorSnap?.quota ||
       (applicant.quota && applicant.quota !== 'General' ? applicant.quota : 'None'),
   };
 }
 
 export function ApplicantApplicationPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedAppId = searchParams.get('applicationId') ?? undefined;
   const requestedUnitId = searchParams.get('unitId') ?? undefined;
   const toast = useToast();
   const mountedRef = useRef(true);
@@ -158,9 +176,12 @@ export function ApplicantApplicationPage() {
   const [user, setUser] = useState<User | null>(null);
   const [applicant, setApplicant] = useState<Applicant | null>(null);
   const [cycle, setCycle] = useState<AdmissionCycle | null>(null);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [programsById, setProgramsById] = useState<Record<string, Program>>({});
   const [application, setApplication] = useState<Application | null>(null);
   const [program, setProgram] = useState<Program | null>(null);
   const [academicRecord, setAcademicRecord] = useState<AcademicRecord | null>(null);
+  const [hasSavedProfileDefaults, setHasSavedProfileDefaults] = useState(false);
 
   // Authoritative backend academic verification state
   const [verification, setVerification] = useState<ApplicantVerificationRecord | null>(null);
@@ -244,18 +265,10 @@ export function ApplicantApplicationPage() {
       setApplicant(appProfile);
       setCycle(activeCycle);
 
-      const [app, record, serverVerification] = await Promise.all([
+      const [apps, record, serverVerification] = await Promise.all([
         activeCycle
-          ? requestedUnitId
-            ? applicationService.getApplicationByApplicantAndUnit(
-                appProfile.id,
-                requestedUnitId,
-                activeCycle.id
-              )
-            : applicationService
-                .getApplicationsByApplicant(appProfile.id, activeCycle.id)
-                .then((apps) => apps.find((a) => a.status === 'DRAFT') ?? apps[0] ?? null)
-          : Promise.resolve(null),
+          ? applicationService.getApplicationsByApplicant(appProfile.id, activeCycle.id)
+          : applicationService.getApplicationsByApplicant(appProfile.id),
         academicRecordService.getMyAcademicRecord(appProfile.id),
         apiEnabled
           ? academicDatasetClientService.getMyVerification().catch(() => null)
@@ -263,7 +276,28 @@ export function ApplicantApplicationPage() {
       ]);
       if (!mountedRef.current) return;
 
+      const app =
+        (requestedAppId ? apps.find((a) => a.id === requestedAppId) : undefined) ??
+        (requestedUnitId ? apps.find((a) => a.programId === requestedUnitId) : undefined) ??
+        apps.find((a) => a.status === 'DRAFT') ??
+        apps[0] ??
+        null;
+
+      const progEntries = await Promise.all(
+        Array.from(new Set(apps.map((a) => a.programId))).map(async (pid) => {
+          const p = await programService.getProgramById(pid).catch(() => null);
+          return p ? ([pid, p] as const) : null;
+        })
+      );
+      if (!mountedRef.current) return;
+      const progMap: Record<string, Program> = {};
+      for (const entry of progEntries) {
+        if (entry) progMap[entry[0]] = entry[1];
+      }
+
       setAcademicRecord(record);
+      setApplications(apps);
+      setProgramsById(progMap);
       setApplication(app);
       setVerification(serverVerification);
 
@@ -300,11 +334,25 @@ export function ApplicantApplicationPage() {
       }
 
       if (app) {
-        const prog = await programService.getProgramById(app.programId);
+        const prog =
+          progMap[app.programId] ??
+          (await programService.getProgramById(app.programId).catch(() => null));
         if (!mountedRef.current) return;
         setProgram(prog);
-        setForm(initialFormFromData(app, appProfile));
+        setForm(initialFormFromData(app, appProfile, apps));
         setSavedAtLabel(formatTimeHHMM(app.updatedAt));
+        const hasPriorSaved = apps.some((a) => a.id !== app.id && Boolean(a.formSnapshot));
+        const hasSavedApplicantProfile = Boolean(
+          appProfile.dateOfBirth &&
+            appProfile.fatherName &&
+            appProfile.motherName &&
+            appProfile.presentAddress &&
+            appProfile.district
+        );
+        setHasSavedProfileDefaults(hasPriorSaved || hasSavedApplicantProfile);
+      } else {
+        setProgram(null);
+        setHasSavedProfileDefaults(false);
       }
 
       setHasUnsavedChanges(false);
@@ -315,7 +363,7 @@ export function ApplicantApplicationPage() {
         setLoading(false);
       }
     }
-  }, [apiEnabled, requestedUnitId]);
+  }, [apiEnabled, requestedAppId, requestedUnitId]);
 
   useEffect(() => {
     void loadPage();
@@ -667,6 +715,36 @@ export function ApplicantApplicationPage() {
     );
   }
 
+  const unitSwitcher =
+    applications.length > 1 ? (
+      <div
+        role="group"
+        aria-label="Select application unit"
+        className="flex flex-wrap items-center gap-2"
+      >
+        <span className="text-xs font-semibold text-cou-text-muted">Unit Application:</span>
+        {applications.map((a) => {
+          const p = programsById[a.programId];
+          const active = application?.id === a.id;
+          return (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => setSearchParams({ applicationId: a.id })}
+              className={`min-h-[34px] rounded-[4px] border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                active
+                  ? 'border-cou-blue bg-cou-blue text-white'
+                  : 'border-cou-border bg-white text-cou-text-main hover:border-cou-blue hover:text-cou-blue'
+              }`}
+            >
+              {p ? `Unit ${p.unitCode}` : a.applicationNo}
+              {a.status === 'DRAFT' ? ' (Draft)' : ''}
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
+
   // Submitted or later status: read-only summary
   if (application.status !== 'DRAFT') {
     const nextAction = getNextAction(application, Boolean(academicRecord || verification));
@@ -688,6 +766,8 @@ export function ApplicantApplicationPage() {
             Your application has been submitted and is locked for editing.
           </p>
         </header>
+
+        {unitSwitcher}
 
         <Card banner="Submitted Application Details">
           <div className="space-y-5">
@@ -774,6 +854,16 @@ export function ApplicantApplicationPage() {
           </p>
         </div>
       </header>
+
+      {unitSwitcher}
+
+      {hasSavedProfileDefaults && (
+        <Alert
+          variant="info"
+          title="Already saved / Auto-filled from profile"
+          message="Your saved personal, guardian, address, and quota details have been carried forward from your profile. Review them or make unit-specific updates below without affecting already-submitted applications."
+        />
+      )}
 
       {actionError && <Alert variant="error" message={actionError} />}
 

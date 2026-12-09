@@ -15,7 +15,7 @@ export function AuthWelcomePanel() {
           <PortalLogo className="h-11 w-11 shrink-0" />
           <div>
             <h1 className="text-lg font-bold tracking-tight text-cou-text-main">
-              Admission Portal (Prototype)
+              Admission Portal
             </h1>
             <p className="text-xs text-cou-text-muted">
               Automated Admission Management System

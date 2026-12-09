@@ -1,9 +1,9 @@
 import type { AcademicGroup, AcademicRecord, AdmissionCycle, Application } from '../data/types';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollection,
   getCollection,
   initializeSeedData,
-  setCollection,
   simulatedDelay,
 } from '../data/store';
 import { assertApplicantOwnership } from './ownership';
@@ -108,7 +108,7 @@ export const academicRecordService = {
     const nextRecords = existing
       ? records.map((r) => (r.id === existing.id ? saved : r))
       : [...records, saved];
-    setCollection(AAMS_STORAGE_KEYS.ACADEMIC_RECORDS, nextRecords);
+    await commitCollection(AAMS_STORAGE_KEYS.ACADEMIC_RECORDS, nextRecords);
 
     return saved;
   },

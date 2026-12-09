@@ -8,9 +8,10 @@ import type {
 } from '../data/types';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
+  ensurePublicCatalogLoaded,
   getCollection,
   initializeSeedData,
-  setCollection,
   simulatedDelay,
 } from '../data/store';
 import { ApiError, apiRequest } from '../lib/apiClient';
@@ -343,6 +344,7 @@ export const boardRecordService = {
     }
 
     initializeSeedData();
+    await ensurePublicCatalogLoaded();
     await simulatedDelay(40);
     return getCollection<BoardStudentRecord>(AAMS_STORAGE_KEYS.BOARD_RECORDS).length;
   },
@@ -405,7 +407,9 @@ export const boardRecordService = {
     });
 
     const nextRecords = Array.from(byKey.values());
-    setCollection(AAMS_STORAGE_KEYS.BOARD_RECORDS, nextRecords);
+    const writes: Array<{ key: string; value: unknown[] }> = [
+      { key: AAMS_STORAGE_KEYS.BOARD_RECORDS, value: nextRecords },
+    ];
 
     if (adminUserId) {
       const auditLogs = getCollection<AuditLog>(AAMS_STORAGE_KEYS.AUDIT_LOGS);
@@ -420,8 +424,10 @@ export const boardRecordService = {
         afterSnapshot: JSON.stringify({ count: nextRecords.length, addedCount, updatedCount }),
         createdAt: now,
       };
-      setCollection(AAMS_STORAGE_KEYS.AUDIT_LOGS, [logEntry, ...auditLogs]);
+      writes.push({ key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [logEntry, ...auditLogs] });
     }
+
+    await commitCollectionsAtomically(writes);
 
     return {
       totalCount: nextRecords.length,
@@ -442,7 +448,9 @@ export const boardRecordService = {
     await simulatedDelay(80);
     assertAdminAccess();
     const prevCount = getCollection<BoardStudentRecord>(AAMS_STORAGE_KEYS.BOARD_RECORDS).length;
-    setCollection(AAMS_STORAGE_KEYS.BOARD_RECORDS, []);
+    const writes: Array<{ key: string; value: unknown[] }> = [
+      { key: AAMS_STORAGE_KEYS.BOARD_RECORDS, value: [] },
+    ];
 
     if (adminUserId) {
       const auditLogs = getCollection<AuditLog>(AAMS_STORAGE_KEYS.AUDIT_LOGS);
@@ -457,8 +465,10 @@ export const boardRecordService = {
         afterSnapshot: JSON.stringify({ count: 0 }),
         createdAt: new Date().toISOString(),
       };
-      setCollection(AAMS_STORAGE_KEYS.AUDIT_LOGS, [logEntry, ...auditLogs]);
+      writes.push({ key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [logEntry, ...auditLogs] });
     }
+
+    await commitCollectionsAtomically(writes);
   },
 
   async checkPublicEligibility(
@@ -491,6 +501,7 @@ export const boardRecordService = {
     }
 
     initializeSeedData();
+    await ensurePublicCatalogLoaded();
     await simulatedDelay(120);
 
     const records = getCollection<BoardStudentRecord>(AAMS_STORAGE_KEYS.BOARD_RECORDS);

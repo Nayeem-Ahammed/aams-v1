@@ -1,9 +1,9 @@
 import { isApiMode } from '../config/dataSource';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollection,
   getCollection,
   initializeSeedData,
-  setCollection,
   simulatedDelay,
 } from '../data/store';
 import type { Applicant, Notification } from '../data/types';
@@ -64,7 +64,7 @@ export const notificationService = {
     assertNotificationOwnership(notificationId);
     const items = getCollection<Notification>(AAMS_STORAGE_KEYS.NOTIFICATIONS);
     const updated = items.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n));
-    setCollection(AAMS_STORAGE_KEYS.NOTIFICATIONS, updated);
+    await commitCollection(AAMS_STORAGE_KEYS.NOTIFICATIONS, updated);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('aams-notifications-updated'));
     }
@@ -91,7 +91,7 @@ export const notificationService = {
     assertUserOwnership(userId);
     const items = getCollection<Notification>(AAMS_STORAGE_KEYS.NOTIFICATIONS);
     const updated = items.map((n) => (n.userId === userId ? { ...n, isRead: true } : n));
-    setCollection(AAMS_STORAGE_KEYS.NOTIFICATIONS, updated);
+    await commitCollection(AAMS_STORAGE_KEYS.NOTIFICATIONS, updated);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('aams-notifications-updated'));
     }

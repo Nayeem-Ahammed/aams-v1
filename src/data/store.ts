@@ -8,6 +8,11 @@ import {
   SEED_USERS,
 } from './seed';
 import type { Applicant, ExamCenter, ExamRoom, User } from './types';
+import {
+  hydratePublicCatalogFromFirestore,
+  persistCollectionsDeltaToFirestore,
+  registerStoreMemoryHooks,
+} from '../services/firestoreRepository';
 
 export const AAMS_STORAGE_KEYS = {
   INITIALIZED: 'aams_initialized_v1',
@@ -34,8 +39,41 @@ export const AAMS_STORAGE_KEYS = {
   AUDIT_LOGS: 'aams_audit_logs',
 } as const;
 
-// DEV-ONLY: Isolated storage namespace support for the M1 browser test runner (/dev/tests).
+// In-memory store backing live Firestore hydration & state (zero runtime localStorage reads/writes).
+const memoryCollections = new Map<string, unknown[]>();
+const memoryKv = new Map<string, string>();
+
+function cloneList<T>(items: T[]): T[] {
+  return structuredClone(items);
+}
+
+registerStoreMemoryHooks({
+  apply(collections: Record<string, unknown[]>) {
+    for (const [k, v] of Object.entries(collections)) {
+      memoryCollections.set(k, cloneList(v));
+    }
+  },
+  read() {
+    const out: Record<string, unknown[]> = {};
+    for (const [k, v] of memoryCollections.entries()) {
+      out[k] = cloneList(v);
+    }
+    return out;
+  },
+});
+
+export function clearMemoryCollections(): void {
+  memoryCollections.clear();
+  memoryKv.clear();
+}
+
+// DEV-ONLY: Isolated storage namespace support for the M1 browser test runner (/dev/tests) & Vitest tests.
 let activeStorageNamespacePrefix: string | null = null;
+
+export function isInTestLocalMode(): boolean {
+  const mode = (import.meta as { env?: { MODE?: string } }).env?.MODE;
+  return mode === 'test' || activeStorageNamespacePrefix !== null;
+}
 
 export function setTestStorageNamespace(prefix: string | null): void {
   activeStorageNamespacePrefix = prefix;
@@ -52,18 +90,43 @@ export function resolveStorageKey(key: string): string {
 }
 
 export function getStorageItem(key: string): string | null {
-  return localStorage.getItem(resolveStorageKey(key));
+  if (isInTestLocalMode() && typeof localStorage !== 'undefined') {
+    return localStorage.getItem(resolveStorageKey(key));
+  }
+  if (memoryCollections.has(key)) {
+    return JSON.stringify(memoryCollections.get(key));
+  }
+  return memoryKv.get(key) ?? null;
 }
 
 export function setStorageItem(key: string, value: string): void {
-  localStorage.setItem(resolveStorageKey(key), value);
+  if (isInTestLocalMode() && typeof localStorage !== 'undefined') {
+    localStorage.setItem(resolveStorageKey(key), value);
+    return;
+  }
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) {
+      memoryCollections.set(key, parsed);
+      return;
+    }
+  } catch {
+    // non-array string value
+  }
+  memoryKv.set(key, value);
 }
 
 export function removeStorageItem(key: string): void {
-  localStorage.removeItem(resolveStorageKey(key));
+  if (isInTestLocalMode() && typeof localStorage !== 'undefined') {
+    localStorage.removeItem(resolveStorageKey(key));
+    return;
+  }
+  memoryCollections.delete(key);
+  memoryKv.delete(key);
 }
 
 export function clearTestStorageNamespace(prefix = 'aams_test_'): void {
+  if (typeof localStorage === 'undefined') return;
   const keysToRemove: string[] = [];
   for (let i = 0; i < localStorage.length; i += 1) {
     const k = localStorage.key(i);
@@ -122,6 +185,8 @@ function needsApplicationMigration(item: unknown): boolean {
 }
 
 export function migrateApplicationsStorage(): void {
+  if (!isInTestLocalMode()) return;
+
   const LEGACY_SINGULAR_KEY = 'aams_application';
   const rawMain = getStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS);
   const rawLegacy = getStorageItem(LEGACY_SINGULAR_KEY);
@@ -191,7 +256,32 @@ export function migrateApplicationsStorage(): void {
   setStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS_MIGRATED, 'true');
 }
 
+function normalizeSeatPlanItems<T>(items: unknown[]): T[] {
+  return items.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const seat = item as Record<string, unknown>;
+    if (seat.status === 'draft' || seat.status === 'published') {
+      return {
+        ...seat,
+        isPublished: seat.status === 'published',
+      };
+    }
+    return {
+      ...seat,
+      status: seat.isPublished === true ? 'published' : 'draft',
+    };
+  }) as T[];
+}
+
 export function getCollection<T>(key: string): T[] {
+  if (!isInTestLocalMode()) {
+    const items = (memoryCollections.get(key) ?? []) as unknown[];
+    if (key === AAMS_STORAGE_KEYS.SEAT_PLANS) {
+      return normalizeSeatPlanItems<T>(cloneList(items));
+    }
+    return cloneList(items) as T[];
+  }
+
   try {
     if (key === AAMS_STORAGE_KEYS.APPLICATIONS) {
       migrateApplicationsStorage();
@@ -201,20 +291,7 @@ export function getCollection<T>(key: string): T[] {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     if (key === AAMS_STORAGE_KEYS.SEAT_PLANS) {
-      return parsed.map((item) => {
-        if (!item || typeof item !== 'object') return item;
-        const seat = item as Record<string, unknown>;
-        if (seat.status === 'draft' || seat.status === 'published') {
-          return {
-            ...seat,
-            isPublished: seat.status === 'published',
-          };
-        }
-        return {
-          ...seat,
-          status: seat.isPublished === true ? 'published' : 'draft',
-        };
-      }) as T[];
+      return normalizeSeatPlanItems<T>(parsed);
     }
     return parsed as T[];
   } catch {
@@ -223,21 +300,88 @@ export function getCollection<T>(key: string): T[] {
 }
 
 export function setCollection<T>(key: string, items: T[]): void {
+  if (!isInTestLocalMode()) {
+    memoryCollections.set(key, cloneList(items as unknown[]));
+    return;
+  }
   setStorageItem(key, JSON.stringify(items));
 }
 
+export async function commitCollectionsAtomically(
+  writes: Array<{ key: string; value: unknown[] }>
+): Promise<void> {
+  if (writes.length === 0) return;
+
+  if (isInTestLocalMode()) {
+    const snapshots = writes.map(({ key }) => ({
+      key,
+      prevRaw: getStorageItem(key),
+    }));
+    try {
+      writes.forEach(({ key, value }) => setCollection(key, value));
+    } catch (err) {
+      snapshots.forEach(({ key, prevRaw }) => {
+        if (prevRaw !== null) setStorageItem(key, prevRaw);
+        else removeStorageItem(key);
+      });
+      throw err;
+    }
+    return;
+  }
+
+  const previousState: Record<string, unknown[]> = {};
+  for (const [k, v] of memoryCollections.entries()) {
+    previousState[k] = cloneList(v);
+  }
+
+  try {
+    writes.forEach(({ key, value }) => {
+      memoryCollections.set(key, cloneList(value));
+    });
+    await persistCollectionsDeltaToFirestore(previousState, writes);
+  } catch (err) {
+    writes.forEach(({ key }) => {
+      if (key in previousState) {
+        memoryCollections.set(key, previousState[key]);
+      } else {
+        memoryCollections.delete(key);
+      }
+    });
+    throw err;
+  }
+}
+
+export async function commitCollection<T>(key: string, items: T[]): Promise<void> {
+  await commitCollectionsAtomically([{ key, value: items as unknown[] }]);
+}
+
+export async function ensurePublicCatalogLoaded(): Promise<void> {
+  if (isInTestLocalMode()) {
+    initializeSeedData();
+    return;
+  }
+  await hydratePublicCatalogFromFirestore();
+}
+
 export function initializeSeedData(): void {
+  // Live runtime uses Firestore rather than localStorage seeding.
+  if (!isInTestLocalMode()) {
+    return;
+  }
+
   const alreadyInitialized = getStorageItem(AAMS_STORAGE_KEYS.INITIALIZED) === 'true';
 
   if (!alreadyInitialized) {
-    // DEV-ONLY: Initial browser localStorage seed for Phase 1 prototype.
     setCollection(AAMS_STORAGE_KEYS.USERS, SEED_USERS);
     setCollection(AAMS_STORAGE_KEYS.APPLICANTS, SEED_APPLICANTS);
     setCollection(AAMS_STORAGE_KEYS.ACADEMIC_RECORDS, []);
     setCollection(AAMS_STORAGE_KEYS.BOARD_RECORDS, []);
     setCollection(AAMS_STORAGE_KEYS.CYCLES, SEED_CYCLES);
     setCollection(AAMS_STORAGE_KEYS.PROGRAMS, SEED_PROGRAMS);
-    if (getStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS) === null && getStorageItem('aams_application') === null) {
+    if (
+      getStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS) === null &&
+      getStorageItem('aams_application') === null
+    ) {
       setCollection(AAMS_STORAGE_KEYS.APPLICATIONS, []);
     }
     migrateApplicationsStorage();
@@ -260,7 +404,6 @@ export function initializeSeedData(): void {
 
   migrateApplicationsStorage();
 
-  // Ensure F3 seed Applicant user & Applicant record exist, and upgrade legacy DEV-ONLY hashes to SHA-256.
   const existingUsers = getCollection<User>(AAMS_STORAGE_KEYS.USERS);
   const seedById = new Map(SEED_USERS.map((u) => [u.id, u]));
   let usersChanged = false;
@@ -325,8 +468,12 @@ export function initializeSeedData(): void {
   }
 }
 
-// DEV-ONLY: Resets all namespaced localStorage keys and re-seeds demo data.
+// DEV-ONLY: Resets test localStorage keys and re-seeds demo data in test mode.
 export function resetDemoData(): void {
+  if (!isInTestLocalMode()) {
+    clearMemoryCollections();
+    return;
+  }
   Object.values(AAMS_STORAGE_KEYS).forEach((key) => {
     removeStorageItem(key);
   });
@@ -334,9 +481,11 @@ export function resetDemoData(): void {
 }
 
 export async function simulatedDelay(ms = 120): Promise<void> {
-  if (activeStorageNamespacePrefix) {
+  if (isInTestLocalMode()) {
     await Promise.resolve();
     return;
   }
-  await new Promise((resolve) => setTimeout(resolve, ms));
+  // Live runtime uses real Firestore calls directly without artificial delay
+  void ms;
+  await Promise.resolve();
 }

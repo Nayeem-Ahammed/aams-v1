@@ -2,12 +2,10 @@ import { isApiMode } from '../config/dataSource';
 import type { AdmissionCycle, AuditLog, CycleStatus, User } from '../data/types';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
+  ensurePublicCatalogLoaded,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import { ApiError, apiRequest } from '../lib/apiClient';
@@ -20,24 +18,6 @@ export interface SaveCycleInput {
   applicationStart: string;
   applicationEnd: string;
   instructions: string;
-}
-
-function commitCycleAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-  try {
-    writes.forEach(({ key, value }) => setCollection(key, value));
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 function validateCycleInput(input: SaveCycleInput): void {
@@ -68,6 +48,7 @@ export const cycleService = {
     }
 
     initializeSeedData();
+    await ensurePublicCatalogLoaded();
     await simulatedDelay();
     return getCollection<AdmissionCycle>(AAMS_STORAGE_KEYS.CYCLES);
   },
@@ -88,12 +69,12 @@ export const cycleService = {
     }
 
     initializeSeedData();
+    await ensurePublicCatalogLoaded();
     await simulatedDelay();
     const cycles = getCollection<AdmissionCycle>(AAMS_STORAGE_KEYS.CYCLES);
     return cycles.find((cycle) => cycle.status === 'OPEN') ?? cycles[0] ?? null;
   },
 
-  // Admin write routes stay on localStorage until Step B9.
   async createCycle(
     input: SaveCycleInput,
     adminUserId: string
@@ -148,7 +129,7 @@ export const cycleService = {
       createdAt: new Date().toISOString(),
     };
 
-    commitCycleAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.CYCLES, value: [...cycles, created] },
       { key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [auditEntry, ...auditLogs] },
     ]);
@@ -221,7 +202,7 @@ export const cycleService = {
       createdAt: new Date().toISOString(),
     };
 
-    commitCycleAtomically([
+    await commitCollectionsAtomically([
       {
         key: AAMS_STORAGE_KEYS.CYCLES,
         value: cycles.map((c) => (c.id === cycleId ? updated : c)),

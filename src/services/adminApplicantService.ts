@@ -1,12 +1,9 @@
 import { MIN_ACCOUNT_STATUS_REASON_LENGTH } from '../data/resultRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import type {
@@ -58,24 +55,6 @@ export interface AdminApplicantDetail {
   payment: Payment | null;
   result: Result | null;
   auditLogs: AuditLog[];
-}
-
-function commitApplicantAccountAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-  try {
-    writes.forEach(({ key, value }) => setCollection(key, value));
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 export const adminApplicantService = {
@@ -273,7 +252,7 @@ export const adminApplicantService = {
       createdAt: new Date().toISOString(),
     };
 
-    commitApplicantAccountAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.USERS, value: nextUsers },
       { key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [auditEntry, ...auditLogs] },
     ]);

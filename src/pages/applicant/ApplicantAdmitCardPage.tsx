@@ -59,10 +59,11 @@ function getLockTarget(application: Application | null): {
         'Complete eligibility check, submit your application, verify documents, and pay the application fee before accessing your Admit Card.',
     };
   }
+  const appQuery = `?applicationId=${encodeURIComponent(application.id)}`;
   switch (application.status) {
     case 'DRAFT':
       return {
-        to: '/applicant/application',
+        to: `/applicant/application${appQuery}`,
         label: 'Complete Application',
         description:
           'Your application is still in Draft status. Submit your application and complete document verification and fee payment first.',
@@ -71,7 +72,7 @@ function getLockTarget(application: Application | null): {
     case 'DOC_EXCEPTION':
     case 'DOCUMENTS_REJECTED':
       return {
-        to: '/applicant/documents',
+        to: `/applicant/documents${appQuery}`,
         label: 'Go to Documents',
         description:
           'Your photo and signature must be verified before fee payment and Admit Card access.',
@@ -80,14 +81,14 @@ function getLockTarget(application: Application | null): {
     case 'PAYMENT_PENDING':
     case 'PAYMENT_FAILED':
       return {
-        to: '/applicant/payment',
+        to: `/applicant/payment${appQuery}`,
         label: 'Complete Fee Payment',
         description:
           'Your application fee payment must be completed before an Admit Card can be accessed.',
       };
     default:
       return {
-        to: '/applicant/dashboard',
+        to: `/applicant/dashboard${appQuery}`,
         label: 'Back to Dashboard',
         description: 'Complete earlier admission steps first.',
       };

@@ -1,0 +1,664 @@
+{
+  "entities": {
+    "PortalUser": {
+      "title": "PortalUser",
+      "description": "Authenticated user account and RBAC role mapping (student or admin).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "role": { "type": "string", "enum": ["student", "admin"], "maxLength": 16 },
+        "isActive": { "type": "boolean" },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "email", "fullName", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "AdminRoleMarker": {
+      "title": "AdminRoleMarker",
+      "description": "Authoritative admin role directory writable only by existing administrators.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "grantedBy": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "grantedBy", "createdAt", "updatedAt"]
+    },
+    "StudentRecord": {
+      "title": "StudentRecord",
+      "description": "Master student profile, guardian details, address, and academic records linked by Firebase Auth uid.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["student", "admin"], "maxLength": 16 },
+        "email": { "type": "string", "maxLength": 180 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "dateOfBirth": { "type": "string", "maxLength": 32 },
+        "gender": { "type": "string", "maxLength": 32 },
+        "nationality": { "type": "string", "maxLength": 60 },
+        "religion": { "type": "string", "maxLength": 60 },
+        "bloodGroup": { "type": "string", "maxLength": 16 },
+        "guardianName": { "type": "string", "maxLength": 120 },
+        "fatherName": { "type": "string", "maxLength": 120 },
+        "motherName": { "type": "string", "maxLength": 120 },
+        "guardianPhone": { "type": "string", "maxLength": 32 },
+        "guardianOccupation": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 300 },
+        "presentAddress": { "type": "string", "maxLength": 300 },
+        "permanentAddress": { "type": "string", "maxLength": 300 },
+        "sameAsPresentAddress": { "type": "boolean" },
+        "district": { "type": "string", "maxLength": 80 },
+        "quota": { "type": "string", "maxLength": 60 },
+        "profilePhotoDataUrl": { "type": "string", "maxLength": 300000 },
+        "academicRecordId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "sscBoard": { "type": "string", "maxLength": 40 },
+        "sscRoll": { "type": "string", "maxLength": 32 },
+        "sscYear": { "type": "number" },
+        "sscGroup": { "type": "string", "enum": ["SCIENCE", "HUMANITIES", "BUSINESS"], "maxLength": 32 },
+        "sscGpa": { "type": "number" },
+        "hscBoard": { "type": "string", "maxLength": 40 },
+        "hscRoll": { "type": "string", "maxLength": 32 },
+        "hscYear": { "type": "number" },
+        "hscGroup": { "type": "string", "enum": ["SCIENCE", "HUMANITIES", "BUSINESS"], "maxLength": 32 },
+        "hscGpa": { "type": "number" },
+        "academicVerified": { "type": "boolean" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "userId", "role", "fullName", "createdAt", "updatedAt"]
+    },
+    "CourseUnit": {
+      "title": "CourseUnit",
+      "description": "Admission unit/course configuration, eligibility thresholds, fees, exam schedule, and result config.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "cycleId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "unitCode": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "totalSeats": { "type": "number" },
+        "applicationFee": { "type": "number" },
+        "minSscGpa": { "type": "number" },
+        "minHscGpa": { "type": "number" },
+        "minCombinedGpa": { "type": "number" },
+        "allowedGroups": { "type": "array" },
+        "examDate": { "type": "string", "maxLength": 64 },
+        "examTime": { "type": "string", "maxLength": 64 },
+        "resultConfig": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "cycleId",
+        "unitCode",
+        "name",
+        "totalSeats",
+        "applicationFee",
+        "minSscGpa",
+        "minHscGpa",
+        "minCombinedGpa",
+        "allowedGroups",
+        "examDate",
+        "examTime",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdmissionApplication": {
+      "title": "AdmissionApplication",
+      "description": "Independent per-unit admission application linked by studentId, courseId, cycleId, and uid.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "cycleId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "courseId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "programId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "unitId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "zone": { "type": "string", "maxLength": 80 },
+        "applicationNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "DRAFT",
+            "SUBMITTED",
+            "DOC_EXCEPTION",
+            "DOCUMENTS_REJECTED",
+            "DOCUMENTS_VERIFIED",
+            "PAYMENT_PENDING",
+            "PAYMENT_FAILED",
+            "CONFIRMED",
+            "ADMIT_CARD_ISSUED",
+            "SEAT_ASSIGNED",
+            "RESULT_PUBLISHED"
+          ],
+          "maxLength": 32
+        },
+        "eligibilityStatus": {
+          "type": "string",
+          "enum": ["ELIGIBLE", "INELIGIBLE"],
+          "maxLength": 20
+        },
+        "documentsAutoAttached": { "type": "boolean" },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "exceptionReasons": { "type": "array" },
+        "submittedAt": { "type": "string", "maxLength": 64 },
+        "appCreatedAt": { "type": "string", "maxLength": 64 },
+        "appUpdatedAt": { "type": "string", "maxLength": 64 },
+        "formSnapshot": { "type": "object" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "studentId",
+        "applicantId",
+        "cycleId",
+        "courseId",
+        "programId",
+        "applicationNo",
+        "status",
+        "eligibilityStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Application fee payment invoice and transaction attempts linked by studentId and applicationId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicationId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "courseId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "invoiceNo": { "type": "string", "maxLength": 64 },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "maxLength": 80 },
+        "transactionId": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["PENDING", "PAID", "FAILED"], "maxLength": 16 },
+        "paidAt": { "type": "string", "maxLength": 64 },
+        "failureReason": { "type": "string", "maxLength": 300 },
+        "attempts": { "type": "array" },
+        "payCreatedAt": { "type": "string", "maxLength": 64 },
+        "payUpdatedAt": { "type": "string", "maxLength": 64 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "studentId",
+        "applicantId",
+        "applicationId",
+        "amount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdmissionCycle": {
+      "title": "AdmissionCycle",
+      "description": "Public admission cycle metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["UPCOMING", "OPEN", "CLOSED"], "maxLength": 20 },
+        "applicationStart": { "type": "string", "maxLength": 64 },
+        "applicationEnd": { "type": "string", "maxLength": 64 },
+        "instructions": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "academicYear",
+        "status",
+        "applicationStart",
+        "applicationEnd",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdmissionNotice": {
+      "title": "AdmissionNotice",
+      "description": "Admission portal notice published by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "cycleId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "publishedDate": { "type": "string", "maxLength": 64 },
+        "pdfLabel": { "type": "string", "maxLength": 32 },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "category": { "type": "string", "maxLength": 80 },
+        "attachmentFileName": { "type": "string", "maxLength": 200 },
+        "attachmentSizeBytes": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cycleId", "title", "publishedDate", "pdfLabel", "isPublished", "createdAt", "updatedAt"]
+    },
+    "ApplicationDocument": {
+      "title": "ApplicationDocument",
+      "description": "Applicant uploaded or profile-reused document record linked to applicationId and studentId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicationId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "docType": { "type": "string", "enum": ["PHOTO", "SIGNATURE"], "maxLength": 20 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png"], "maxLength": 64 },
+        "sizeBytes": { "type": "number" },
+        "fileHash": { "type": "string", "maxLength": 128 },
+        "previewDataUrl": { "type": "string", "maxLength": 350000 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "humanPresencePassed": { "type": "boolean" },
+        "reusedFromProfile": { "type": "boolean" },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["PENDING", "VERIFIED", "FAILED", "EXCEPTION", "REJECTED"],
+          "maxLength": 24
+        },
+        "verificationNote": { "type": "string", "maxLength": 400 },
+        "rejectionReason": { "type": "string", "maxLength": 400 },
+        "uploadedAt": { "type": "string", "maxLength": 64 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "studentId",
+        "applicantId",
+        "applicationId",
+        "docType",
+        "fileName",
+        "mimeType",
+        "sizeBytes",
+        "verificationStatus",
+        "uploadedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdmitCardRecord": {
+      "title": "AdmitCardRecord",
+      "description": "Issued admit card linked to studentId and applicationId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "cycleId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicationId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "rollNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "issuedAt": { "type": "string", "maxLength": 64 },
+        "examDate": { "type": "string", "maxLength": 64 },
+        "examTime": { "type": "string", "maxLength": 64 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "studentId", "applicantId", "cycleId", "applicationId", "rollNumber", "issuedAt", "createdAt", "updatedAt"]
+    },
+    "ExamCenterRecord": {
+      "title": "ExamCenterRecord",
+      "description": "Examination center venue configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "name", "address", "isActive", "createdAt", "updatedAt"]
+    },
+    "ExamRoomRecord": {
+      "title": "ExamRoomRecord",
+      "description": "Examination room inside an exam center.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "centerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "buildingName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "roomNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "floor": { "type": "string", "maxLength": 40 },
+        "capacity": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "centerId", "buildingName", "roomNumber", "capacity", "isActive", "createdAt", "updatedAt"]
+    },
+    "SeatPlanRecord": {
+      "title": "SeatPlanRecord",
+      "description": "Per-application seat assignment linked to studentId, courseId, and examRoomId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "cycleId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "courseId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "programId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "examRoomId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicationId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "examDate": { "type": "string", "maxLength": 64 },
+        "examTime": { "type": "string", "maxLength": 64 },
+        "rollNumber": { "type": "string", "maxLength": 64 },
+        "seatNumber": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "published"], "maxLength": 16 },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "isPublished": { "type": "boolean" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "studentId",
+        "applicantId",
+        "cycleId",
+        "courseId",
+        "programId",
+        "examRoomId",
+        "applicationId",
+        "rollNumber",
+        "seatNumber",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExamMarksRecord": {
+      "title": "ExamMarksRecord",
+      "description": "Admin-managed raw examination marks.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicationId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "programId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "rollNumber": { "type": "string", "maxLength": 64 },
+        "sectionScores": { "type": "object" },
+        "totalMarks": { "type": "number" },
+        "isAbsent": { "type": "boolean" },
+        "enteredByAdminId": { "type": "string", "maxLength": 128 },
+        "marksUpdatedAt": { "type": "string", "maxLength": 64 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "applicationId", "applicantId", "programId", "rollNumber", "totalMarks", "enteredByAdminId", "createdAt", "updatedAt"]
+    },
+    "ResultRecord": {
+      "title": "ResultRecord",
+      "description": "Computed admission result and merit position linked to studentId and applicationId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicationId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "courseId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "programId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "examMarksId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "totalMarks": { "type": "number" },
+        "percentage": { "type": "number" },
+        "grade": { "type": "string", "maxLength": 16 },
+        "gpa": { "type": "number" },
+        "passStatus": { "type": "string", "enum": ["PASS", "FAIL", "ABSENT"], "maxLength": 16 },
+        "meritPosition": { "type": "number" },
+        "tieStatus": {
+          "type": "string",
+          "enum": ["NONE", "MANUAL_REVIEW_REQUIRED", "RESOLVED_BY_ADMIN"],
+          "maxLength": 32
+        },
+        "tieGroupId": { "type": "string", "maxLength": 128 },
+        "isPublished": { "type": "boolean" },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "studentId",
+        "applicantId",
+        "applicationId",
+        "programId",
+        "examMarksId",
+        "totalMarks",
+        "percentage",
+        "passStatus",
+        "tieStatus",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MeritListRecord": {
+      "title": "MeritListRecord",
+      "description": "Published merit list state per admission unit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "cycleId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "programId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "generatedAt": { "type": "string", "maxLength": 64 },
+        "isPublished": { "type": "boolean" },
+        "entriesCount": { "type": "number" },
+        "configSignature": { "type": "string", "maxLength": 400 },
+        "marksUpdatedAt": { "type": "string", "maxLength": 64 },
+        "isUpdatedAfterPublish": { "type": "boolean" },
+        "resolvedTieGroups": { "type": "object" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cycleId", "programId", "generatedAt", "isPublished", "entriesCount", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "In-app notification belonging to a portal user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "applicationId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "type": { "type": "string", "maxLength": 64 },
+        "link": { "type": "string", "maxLength": 300 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "isRead": { "type": "boolean" },
+        "notifCreatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "userId", "title", "message", "isRead", "createdAt", "updatedAt"]
+    },
+    "BoardRecord": {
+      "title": "BoardRecord",
+      "description": "Admin-imported education board verification record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "sscBoard": { "type": "string", "maxLength": 40 },
+        "sscRoll": { "type": "string", "maxLength": 32 },
+        "sscYear": { "type": "number" },
+        "sscGroup": { "type": "string", "enum": ["SCIENCE", "HUMANITIES", "BUSINESS"], "maxLength": 32 },
+        "sscGpa": { "type": "number" },
+        "hscBoard": { "type": "string", "maxLength": 40 },
+        "hscRoll": { "type": "string", "maxLength": 32 },
+        "hscYear": { "type": "number" },
+        "hscGroup": { "type": "string", "enum": ["SCIENCE", "HUMANITIES", "BUSINESS"], "maxLength": 32 },
+        "hscGpa": { "type": "number" },
+        "uploadedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sscBoard", "sscRoll", "sscYear", "sscGroup", "sscGpa", "hscBoard", "hscRoll", "hscYear", "hscGroup", "hscGpa", "createdAt", "updatedAt"]
+    },
+    "AuditLogRecord": {
+      "title": "AuditLogRecord",
+      "description": "Immutable administrative audit trail record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "actorUserId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "entityType": { "type": "string", "maxLength": 40 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "beforeSnapshot": { "type": "string", "maxLength": 20000 },
+        "afterSnapshot": { "type": "string", "maxLength": 20000 },
+        "logCreatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUserId", "entityType", "entityId", "action", "reason", "createdAt", "updatedAt"]
+    },
+    "AppMetaMarker": {
+      "title": "AppMetaMarker",
+      "description": "One-time migration or seed completion sentinel managed by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "completed": { "type": "boolean" },
+        "importedByUid": { "type": "string", "maxLength": 128 },
+        "importedByEmail": { "type": "string", "maxLength": 180 },
+        "counts": { "type": "object" },
+        "completedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "completed", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PortalUser" },
+      "description": "Authenticated user accounts and RBAC role mapping (student or admin)."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRoleMarker" },
+      "description": "Authoritative admin directory."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentRecord" },
+      "description": "Master student profiles and academic records linked to Firebase Auth uid."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/CourseUnit" },
+      "description": "Admission units and eligibility/fee/result rules."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/AdmissionApplication" },
+      "description": "Independent per-unit applications linked by studentId, courseId, cycleId, and uid."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Application fee invoices and payment records linked to applicationId and studentId."
+    },
+    "/cycles/{cycleId}": {
+      "schema": { "$ref": "#/entities/AdmissionCycle" },
+      "description": "Public admission cycles."
+    },
+    "/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/AdmissionNotice" },
+      "description": "Portal admission notices."
+    },
+    "/documents/{docId}": {
+      "schema": { "$ref": "#/entities/ApplicationDocument" },
+      "description": "Application photo/signature documents linked by applicationId and studentId."
+    },
+    "/admitCards/{admitCardId}": {
+      "schema": { "$ref": "#/entities/AdmitCardRecord" },
+      "description": "Issued admit cards linked by applicationId and studentId."
+    },
+    "/examCenters/{centerId}": {
+      "schema": { "$ref": "#/entities/ExamCenterRecord" },
+      "description": "Exam center venues."
+    },
+    "/examRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/ExamRoomRecord" },
+      "description": "Exam room capacities and locations."
+    },
+    "/seatPlans/{seatPlanId}": {
+      "schema": { "$ref": "#/entities/SeatPlanRecord" },
+      "description": "Seat allocations linked by applicationId, studentId, courseId, and examRoomId."
+    },
+    "/examMarks/{marksId}": {
+      "schema": { "$ref": "#/entities/ExamMarksRecord" },
+      "description": "Admin-managed raw examination marks."
+    },
+    "/results/{resultId}": {
+      "schema": { "$ref": "#/entities/ResultRecord" },
+      "description": "Computed admission results linked by applicationId, studentId, and courseId."
+    },
+    "/meritLists/{meritListId}": {
+      "schema": { "$ref": "#/entities/MeritListRecord" },
+      "description": "Merit list publication metadata."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "User-scoped notifications linked by uid and userId."
+    },
+    "/boardRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/BoardRecord" },
+      "description": "Admin-imported education board records."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogRecord" },
+      "description": "Immutable admin audit log entries."
+    },
+    "/appMeta/{docId}": {
+      "schema": { "$ref": "#/entities/AppMetaMarker" },
+      "description": "One-time migration and seed tracking metadata."
+    }
+  }
+}

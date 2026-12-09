@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
+import jwt from 'jsonwebtoken';
 import { z } from 'zod';
+import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import type { Applicant, User } from '../../src/data/types.ts';
 import {
   validateEmail,
@@ -55,6 +57,31 @@ const loginSchema = z
     expectedRole: z.enum(['APPLICANT', 'ADMIN']),
   })
   .strict();
+
+const firebaseSessionSchema = z
+  .object({
+    idToken: z.string().min(20, 'Firebase ID token is required.'),
+    expectedRole: z.enum(['APPLICANT', 'ADMIN']),
+  })
+  .strict();
+
+let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function fetchGooglePublicCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cachedGoogleCerts && cachedGoogleCerts.expiresAt > now) {
+    return cachedGoogleCerts.certs;
+  }
+  const response = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!response.ok) {
+    throw unauthorized('Unable to verify Google identity token.');
+  }
+  const certs = (await response.json()) as Record<string, string>;
+  cachedGoogleCerts = { certs, expiresAt: now + 5 * 60 * 1000 };
+  return certs;
+}
 
 export function createAuthRouter(repos: ServerRepositories, appEnv: AppEnv): Router {
   const router = Router();
@@ -177,6 +204,116 @@ export function createAuthRouter(repos: ServerRepositories, appEnv: AppEnv): Rou
         if (user.role === 'APPLICANT') {
           const applicantMatches = await repos.applicants.find((a) => a.userId === user.id);
           applicant = applicantMatches[0] ?? null;
+        }
+
+        const jwtToken = signAuthJwt(user, appEnv);
+        const cookieVal = req.cookies?.aams_csrf;
+        const csrfToken =
+          typeof cookieVal === 'string' && verifySignedCsrfToken(cookieVal, appEnv.JWT_SECRET)
+            ? cookieVal
+            : createSignedCsrfToken(appEnv.JWT_SECRET);
+
+        setAuthCookies(res, req, appEnv, jwtToken, csrfToken);
+
+        res.json({
+          user: toPublicUser(user),
+          ...(applicant ? { applicant } : {}),
+        });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/firebase-session',
+    loginLimiter,
+    validateBody(firebaseSessionSchema),
+    async (req, res, next) => {
+      try {
+        const { idToken, expectedRole } = req.body as z.infer<typeof firebaseSessionSchema>;
+        const decodedHeader = jwt.decode(idToken, { complete: true });
+        const kid = decodedHeader?.header?.kid;
+        if (!kid) {
+          throw unauthorized('Invalid Firebase ID token.', 'INVALID_FIREBASE_TOKEN');
+        }
+
+        const certs = await fetchGooglePublicCerts();
+        const certPem = certs[kid];
+        if (!certPem) {
+          throw unauthorized('Unrecognized Firebase signing key.', 'INVALID_FIREBASE_TOKEN');
+        }
+
+        const verified = jwt.verify(idToken, certPem, {
+          algorithms: ['RS256'],
+          audience: firebaseConfig.projectId,
+          issuer: `https://securetoken.google.com/${firebaseConfig.projectId}`,
+        }) as jwt.JwtPayload & {
+          email?: string;
+          email_verified?: boolean;
+          name?: string;
+          sub?: string;
+        };
+
+        const normalizedEmail = verified.email?.trim().toLowerCase();
+        if (!normalizedEmail || verified.email_verified !== true || !verified.sub) {
+          throw unauthorized('Verified Google account email is required.', 'EMAIL_NOT_VERIFIED');
+        }
+
+        const matches = await repos.users.find(
+          (u) => u.email.trim().toLowerCase() === normalizedEmail
+        );
+        let user = matches[0];
+        let applicant: Applicant | null = null;
+
+        if (!user) {
+          if (expectedRole === 'ADMIN') {
+            if (normalizedEmail !== 'nayeem.ahammed01@gmail.com') {
+              throw unauthorized('This Google account is not authorized for admin login.');
+            }
+          }
+
+          const now = new Date().toISOString();
+          const newUser: User = {
+            id: `usr_fb_${verified.sub.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)}`,
+            email: normalizedEmail,
+            passwordHash: '',
+            role: expectedRole,
+            fullName: verified.name?.trim() || normalizedEmail.split('@')[0],
+            phone: '01700000000',
+            isActive: true,
+            createdAt: now,
+          };
+          await repos.users.insert(newUser);
+          user = newUser;
+
+          if (expectedRole === 'APPLICANT') {
+            applicant = {
+              id: `app_prof_${verified.sub.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)}`,
+              userId: newUser.id,
+              dateOfBirth: '',
+              gender: '',
+              guardianName: '',
+              address: '',
+              quota: 'General',
+            };
+            await repos.applicants.insert(applicant);
+          }
+        } else {
+          if (!user.isActive) {
+            throw new AppError(
+              403,
+              'ACCOUNT_DEACTIVATED',
+              'This account is deactivated. Contact the admission office.'
+            );
+          }
+          if (user.role !== expectedRole) {
+            throw unauthorized('Account role does not match login portal.', 'INVALID_CREDENTIALS');
+          }
+          if (user.role === 'APPLICANT') {
+            const applicantMatches = await repos.applicants.find((a) => a.userId === user!.id);
+            applicant = applicantMatches[0] ?? null;
+          }
         }
 
         const jwtToken = signAuthJwt(user, appEnv);

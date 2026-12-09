@@ -485,8 +485,11 @@ export const serverSeatPlanService = {
                 `${s.examRoomId}__${normalizeSlot(s.examDate, s.examTime)}__${s.seatNumber}`
             )
           );
-          const usedCycleApplicant = new Set(
-            remainingSeats.map((s) => `${s.cycleId}__${s.applicantId}`)
+          const usedProgramApplicant = new Set(
+            remainingSeats.map((s) => `${s.programId}__${s.applicantId}`)
+          );
+          const usedApplicationIds = new Set(
+            remainingSeats.map((s) => s.applicationId)
           );
 
           for (const prevSeat of previousProgramSeats) {
@@ -513,13 +516,17 @@ export const serverSeatPlanService = {
               }
               usedRoomSlotSeat.add(roomSlotSeatKey);
 
-              const cycleApplicantKey = `${program.cycleId}__${card.applicantId}`;
-              if (usedCycleApplicant.has(cycleApplicantKey)) {
+              const programApplicantKey = `${program.id}__${card.applicantId}`;
+              if (
+                usedProgramApplicant.has(programApplicantKey) ||
+                usedApplicationIds.has(card.applicationId)
+              ) {
                 throw conflict(
-                  `Applicant ${card.applicantId} already has a seat assignment in this cycle.`
+                  `Applicant ${card.applicantId} already has a seat assignment for Unit ${program.unitCode}.`
                 );
               }
-              usedCycleApplicant.add(cycleApplicantKey);
+              usedProgramApplicant.add(programApplicantKey);
+              usedApplicationIds.add(card.applicationId);
 
               const seatRecord: SeatPlan = {
                 id: `seat_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
@@ -830,7 +837,8 @@ export const serverSeatPlanService = {
 
   async getMySeatPlan(
     repos: ServerRepositories,
-    applicantId: string
+    applicantId: string,
+    applicationId?: string
   ): Promise<ServerApplicantSeatView> {
     const applications = await repos.applications.find(
       (a) => a.applicantId === applicantId
@@ -846,17 +854,37 @@ export const serverSeatPlanService = {
       };
     }
 
-    const application = applications[0];
-    const [program, admitCards, seatPlans] = await Promise.all([
-      repos.programs.getById(application.programId),
-      repos.admitCards.find((c) => c.applicationId === application.id),
+    const [allAdmitCards, allPublishedSeats] = await Promise.all([
+      repos.admitCards.find((c) => c.applicantId === applicantId),
       repos.seatPlans.find(
-        (s) => s.applicationId === application.id && s.isPublished === true
+        (s) => s.applicantId === applicantId && s.isPublished === true
       ),
     ]);
 
+    const application = applicationId
+      ? applications.find((a) => a.id === applicationId) ?? null
+      : applications.find((a) =>
+          allPublishedSeats.some((s) => s.applicationId === a.id)
+        ) ??
+        applications.find((a) =>
+          allAdmitCards.some((c) => c.applicationId === a.id)
+        ) ??
+        applications[0];
+
+    if (!application) {
+      return {
+        state: 'LOCKED',
+        seatPlan: null,
+        application: null,
+        program: null,
+        admitCard: null,
+        seat: null,
+      };
+    }
+
+    const program = await repos.programs.getById(application.programId);
     const publicProgram = program ? toPublicProgram(program) : null;
-    const admitCard = admitCards[0] ?? null;
+    const admitCard = allAdmitCards.find((c) => c.applicationId === application.id) ?? null;
 
     if (!admitCard) {
       return {
@@ -869,7 +897,9 @@ export const serverSeatPlanService = {
       };
     }
 
-    const publishedSeat = seatPlans[0];
+    const publishedSeat = allPublishedSeats.find(
+      (s) => s.applicationId === application.id
+    );
     if (!publishedSeat) {
       return {
         state: 'NOT_PUBLISHED',
@@ -903,5 +933,18 @@ export const serverSeatPlanService = {
         examTime: publishedSeat.examTime,
       },
     };
+  },
+
+  async getMySeatPlans(
+    repos: ServerRepositories,
+    applicantId: string
+  ): Promise<ServerApplicantSeatView[]> {
+    const applications = await repos.applications.find(
+      (a) => a.applicantId === applicantId
+    );
+    if (applications.length === 0) return [];
+    return Promise.all(
+      applications.map((app) => this.getMySeatPlan(repos, applicantId, app.id))
+    );
   },
 };

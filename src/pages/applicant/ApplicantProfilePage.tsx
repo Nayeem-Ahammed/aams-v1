@@ -611,14 +611,14 @@ export function ApplicantProfilePage() {
       {!isEditPermitted ? (
         <Alert
           variant="info"
-          title="Admission Form Details Locked"
-          message="Your admission application has already been submitted, so personal, guardian, and address admission fields are locked. You can still update your display name and profile photo above."
+          title="Submitted Profile Snapshot Locked"
+          message="Your personal, guardian, and address details are locked for submitted unit applications and automatically pre-fill any new unit applications (you can still adjust draft unit fields on the Application form or update your display name and profile photo above)."
         />
       ) : (
         <Alert
           variant="info"
           title="Admission Profile Editing Enabled"
-          message="Update your personal, guardian, and address information below before submitting your admission application."
+          message="Update your personal, guardian, and address information below. Once saved, these profile details automatically pre-fill all unit applications."
         />
       )}
 

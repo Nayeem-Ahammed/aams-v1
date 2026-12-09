@@ -30,6 +30,7 @@ import { academicRecordService } from '../../services/academicRecordService';
 import { applicantProfileService } from '../../services/applicantProfileService';
 import {
   applicationService,
+  getNextAction,
   isCycleOpenForApplication,
 } from '../../services/applicationService';
 import { authService } from '../../services/authService';
@@ -123,7 +124,6 @@ export function ApplicantEligibilityPage() {
   const [savedRecord, setSavedRecord] = useState<AcademicRecord | null>(null);
   const [verification, setVerification] = useState<ApplicantVerificationRecord | null>(null);
   const [existingApps, setExistingApps] = useState<Application[]>([]);
-  const existingApp = existingApps[0] ?? null;
   const [unitResults, setUnitResults] = useState<UnitEligibilityResult[]>([]);
   const [eligibilityLoading, setEligibilityLoading] = useState(false);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
@@ -149,7 +149,8 @@ export function ApplicantEligibilityPage() {
       applicantId: string,
       cycleId: string,
       preferredProgramId?: string,
-      hscGroup?: AcademicGroup
+      hscGroup?: AcademicGroup,
+      submittedProgramIds?: Set<string>
     ) => {
       setEligibilityLoading(true);
       setEligibilityError(null);
@@ -175,17 +176,21 @@ export function ApplicantEligibilityPage() {
         if (!mountedRef.current) return;
         setUnitResults(results);
 
-        if (
-          preferredProgramId &&
-          results.some((r) => r.program.id === preferredProgramId && r.eligible)
-        ) {
+        const isSelectable = (programId: string) =>
+          results.some((r) => r.program.id === programId && r.eligible) &&
+          !(submittedProgramIds && submittedProgramIds.has(programId));
+
+        if (preferredProgramId && isSelectable(preferredProgramId)) {
           setSelectedProgramId(preferredProgramId);
         } else {
           setSelectedProgramId((prev) => {
-            if (prev && results.some((r) => r.program.id === prev && r.eligible)) {
+            if (prev && isSelectable(prev)) {
               return prev;
             }
-            return '';
+            const firstAvailable = results.find(
+              (r) => r.eligible && !(submittedProgramIds && submittedProgramIds.has(r.program.id))
+            );
+            return firstAvailable?.program.id ?? '';
           });
         }
       } catch (err) {
@@ -241,7 +246,11 @@ export function ApplicantEligibilityPage() {
       ]);
       if (!mountedRef.current) return;
 
-      const app = apps[0] ?? null;
+      const submittedIds = new Set(
+        apps.filter((a) => a.status !== 'DRAFT').map((a) => a.programId)
+      );
+      const draftApp = apps.find((a) => a.status === 'DRAFT') ?? null;
+
       setSavedRecord(record);
       setExistingApps(apps);
       setVerification(serverVerification);
@@ -259,12 +268,19 @@ export function ApplicantEligibilityPage() {
           await loadEligibilityResults(
             profile.id,
             activeCycle.id,
-            app?.programId,
-            serverVerification.hscGroup
+            draftApp?.programId,
+            serverVerification.hscGroup,
+            submittedIds
           );
         }
       } else if (record && activeCycle) {
-        await loadEligibilityResults(profile.id, activeCycle.id, app?.programId);
+        await loadEligibilityResults(
+          profile.id,
+          activeCycle.id,
+          draftApp?.programId,
+          undefined,
+          submittedIds
+        );
       }
     } catch {
       if (mountedRef.current) {
@@ -398,12 +414,18 @@ export function ApplicantEligibilityPage() {
         setForm(verificationToForm(verified, saved));
         toast.success('SSC & HSC records verified against official dataset.');
 
+        const submittedIds = new Set(
+          existingApps.filter((a) => a.status !== 'DRAFT').map((a) => a.programId)
+        );
+        const draftApp = existingApps.find((a) => a.status === 'DRAFT');
+
         if (cycle) {
           await loadEligibilityResults(
             applicant.id,
             cycle.id,
-            existingApp?.programId,
-            verified.hscGroup ?? selectedHscGroup
+            draftApp?.programId,
+            verified.hscGroup ?? selectedHscGroup,
+            submittedIds
           );
         }
       } else {
@@ -428,8 +450,19 @@ export function ApplicantEligibilityPage() {
         setForm(recordToForm(saved));
         toast.success('Academic information saved');
 
+        const submittedIds = new Set(
+          existingApps.filter((a) => a.status !== 'DRAFT').map((a) => a.programId)
+        );
+        const draftApp = existingApps.find((a) => a.status === 'DRAFT');
+
         if (cycle) {
-          await loadEligibilityResults(applicant.id, cycle.id, existingApp?.programId);
+          await loadEligibilityResults(
+            applicant.id,
+            cycle.id,
+            draftApp?.programId,
+            undefined,
+            submittedIds
+          );
         }
       }
     } catch (err) {
@@ -459,20 +492,26 @@ export function ApplicantEligibilityPage() {
     setProceedError(null);
     setProceeding(true);
     try {
-      const existingForUnit = await applicationService.getApplicationByApplicantAndUnit(
+      let targetApp = await applicationService.getApplicationByApplicantAndUnit(
         applicant.id,
         selectedProgramId,
         cycle.id
       );
-      if (!existingForUnit) {
-        await applicationService.createApplication(applicant.id, selectedProgramId, {
+      if (!targetApp) {
+        targetApp = await applicationService.createApplication(applicant.id, selectedProgramId, {
           cycleId: cycle.id,
           programId: selectedProgramId,
           requireAcademicRecord: true,
         });
         toast.success('Draft application started');
+      } else if (targetApp.status !== 'DRAFT') {
+        const next = getNextAction(targetApp, true);
+        navigate(next.to);
+        return;
       }
-      navigate(`/applicant/application?unitId=${encodeURIComponent(selectedProgramId)}`);
+      navigate(
+        `/applicant/application?applicationId=${encodeURIComponent(targetApp.id)}&unitId=${encodeURIComponent(selectedProgramId)}`
+      );
     } catch (err) {
       if (mountedRef.current) {
         setProceedError(
@@ -492,8 +531,11 @@ export function ApplicantEligibilityPage() {
   }));
   const groupOptions = ACADEMIC_GROUPS.map((g) => ({ value: g.value, label: g.label }));
 
-  const existingProgramName =
-    existingApp && unitResults.find((r) => r.program.id === existingApp.programId)?.program.name;
+  const existingByProgramId = new Map(existingApps.map((a) => [a.programId, a]));
+  const submittedProgramIds = new Set(
+    existingApps.filter((a) => a.status !== 'DRAFT').map((a) => a.programId)
+  );
+  const draftApp = existingApps.find((a) => a.status === 'DRAFT') ?? null;
 
   const canSelectUnit = cycleWindow.open;
   const eligibleUnitsCount = unitResults.filter((r) => r.eligible).length;
@@ -503,6 +545,7 @@ export function ApplicantEligibilityPage() {
     Boolean(selectedProgramId) &&
     cycleWindow.open &&
     canSelectUnit &&
+    !submittedProgramIds.has(selectedProgramId) &&
     unitResults.some((r) => r.program.id === selectedProgramId && r.eligible);
 
   if (loading) {
@@ -539,31 +582,38 @@ export function ApplicantEligibilityPage() {
           Academic Verification &amp; Eligibility Check
         </h1>
         <p className="text-sm text-cou-text-muted tabular-nums">
-          Admission Cycle {cycle.name} · Verify your SSC and HSC board records against official
-          academic data to evaluate eligible units and select one unit for your application.
+          Admission Cycle {cycle.name} · Verify your SSC and HSC board records once to evaluate
+          eligible units and apply to one or more units independently.
         </p>
       </header>
 
-      {existingApp && (
+      {existingApps.length > 0 && (
         <Alert
           variant="info"
-          title={`You have already started an application for ${
-            existingProgramName ?? 'your selected unit'
-          }`}
-          message={
-            existingApp.status === 'DRAFT'
-              ? `Application ${existingApp.applicationNo} is saved as Draft. You can continue editing it or switch units below.`
-              : `Application ${existingApp.applicationNo} has been submitted and unit selection is now locked.`
+          title={
+            existingApps.length === 1
+              ? `Active application started (${existingApps[0].applicationNo})`
+              : `You have ${existingApps.length} unit applications in this cycle`
           }
+          message="Your verified academic record and saved applicant profile will be carried forward automatically when you apply to another eligible unit."
         >
-          <div className="mt-2">
-            <Link
-              to="/applicant/application"
-              className="inline-flex min-h-[44px] md:min-h-[36px] items-center gap-1.5 rounded-[4px] border border-cou-blue bg-white px-3 py-1.5 text-xs font-semibold text-cou-blue hover:bg-cou-blue-light whitespace-nowrap"
-            >
-              <span>Go to Application</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {existingApps.map((appItem) => {
+              const matchedProg = unitResults.find((r) => r.program.id === appItem.programId)?.program;
+              const next = getNextAction(appItem, hasVerifiedRecord);
+              return (
+                <Link
+                  key={appItem.id}
+                  to={next.to}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[4px] border border-cou-blue bg-white px-3 py-1.5 text-xs font-semibold text-cou-blue hover:bg-cou-blue-light whitespace-nowrap"
+                >
+                  <span>
+                    {matchedProg ? `Unit ${matchedProg.unitCode}` : appItem.applicationNo} ({appItem.status.replace(/_/g, ' ')}) — {next.label}
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              );
+            })}
           </div>
         </Alert>
       )}
@@ -571,10 +621,19 @@ export function ApplicantEligibilityPage() {
       {/* Step 1: Academic Verification */}
       <Card banner="Step 1: Academic Verification (SSC & HSC)">
         <div className="space-y-5">
+          {hasVerifiedRecord && !isLocked && (
+            <Alert
+              variant="info"
+              title="Already saved / Auto-filled from profile"
+              message="Your SSC and HSC academic details are saved on your profile and shared across all unit applications."
+            />
+          )}
+
           {isLocked && (
             <Alert
               variant="warning"
-              message="Academic information is locked after application submission and cannot be edited."
+              title="Already saved / Auto-filled from profile"
+              message="Academic information is verified and locked after your first submission. These saved records automatically apply to any additional eligible unit applications."
             />
           )}
 
@@ -769,8 +828,9 @@ export function ApplicantEligibilityPage() {
                 void loadEligibilityResults(
                   applicant!.id,
                   cycle.id,
-                  existingApp?.programId,
-                  verification?.hscGroup
+                  draftApp?.programId,
+                  verification?.hscGroup,
+                  submittedProgramIds
                 )
               }
             />
@@ -804,8 +864,17 @@ export function ApplicantEligibilityPage() {
                 aria-label="Eligible admission units"
               >
                 {unitResults.map(({ program, eligible, reasons }) => {
+                  const existingForUnit = existingByProgramId.get(program.id) ?? null;
+                  const alreadySubmitted = Boolean(
+                    existingForUnit && existingForUnit.status !== 'DRAFT'
+                  );
+                  const isDraftForUnit = existingForUnit?.status === 'DRAFT';
                   const isSelected = selectedProgramId === program.id;
-                  const selectable = eligible && canSelectUnit && cycleWindow.open;
+                  const selectable =
+                    eligible && canSelectUnit && cycleWindow.open && !alreadySubmitted;
+                  const nextForUnit = existingForUnit
+                    ? getNextAction(existingForUnit, hasVerifiedRecord)
+                    : null;
 
                   return (
                     <label
@@ -815,7 +884,9 @@ export function ApplicantEligibilityPage() {
                       } ${
                         isSelected
                           ? 'border-cou-blue bg-cou-blue-light/35'
-                          : 'border-cou-border bg-white'
+                          : alreadySubmitted
+                            ? 'border-cou-green/40 bg-cou-green-light/15'
+                            : 'border-cou-border bg-white'
                       } ${!eligible ? 'bg-cou-bg-page/70' : ''}`}
                     >
                       <div className="space-y-3">
@@ -841,7 +912,11 @@ export function ApplicantEligibilityPage() {
                               </h3>
                             </div>
                           </div>
-                          <StatusBadge status={eligible ? 'ELIGIBLE' : 'INELIGIBLE'} />
+                          {alreadySubmitted && existingForUnit ? (
+                            <StatusBadge status={existingForUnit.status} />
+                          ) : (
+                            <StatusBadge status={eligible ? 'ELIGIBLE' : 'INELIGIBLE'} />
+                          )}
                         </div>
 
                         <dl className="grid grid-cols-2 gap-2 border-y border-cou-border py-2.5 text-xs">
@@ -874,10 +949,35 @@ export function ApplicantEligibilityPage() {
                           </ul>
                         )}
 
-                        {eligible && isSelected && (
+                        {alreadySubmitted && existingForUnit && nextForUnit && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-cou-border bg-white px-2.5 py-2 text-xs">
+                            <span className="font-semibold text-cou-green-dark">
+                              Already Applied ({existingForUnit.applicationNo})
+                            </span>
+                            <Link
+                              to={nextForUnit.to}
+                              className="inline-flex items-center gap-1 font-semibold text-cou-blue hover:underline whitespace-nowrap"
+                            >
+                              <span>{nextForUnit.label}</span>
+                              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                            </Link>
+                          </div>
+                        )}
+
+                        {isDraftForUnit && existingForUnit && (
+                          <p className="text-xs font-semibold text-cou-blue-dark">
+                            Draft started ({existingForUnit.applicationNo})
+                          </p>
+                        )}
+
+                        {eligible && isSelected && !alreadySubmitted && (
                           <div className="flex items-center gap-1.5 text-xs font-semibold text-cou-blue-dark">
                             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            <span>Selected for application</span>
+                            <span>
+                              {isDraftForUnit
+                                ? 'Selected to resume draft'
+                                : 'Selected for application'}
+                            </span>
                           </div>
                         )}
                       </div>

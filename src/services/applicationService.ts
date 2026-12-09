@@ -5,21 +5,21 @@ import type {
   Applicant,
   Application,
   ApplicationFormData,
+  Document,
   Notification,
   Program,
   User,
 } from '../data/types';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollection,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import { ApiError, apiRequest } from '../lib/apiClient';
+import { selectReusableDocumentsForApplication } from './documentService';
 import { evaluateEligibility } from './eligibilityEngine';
 import {
   assertAdminOrNoApplicantRestriction,
@@ -220,11 +220,13 @@ export function getNextAction(
     };
   }
 
+  const appQuery = application.id ? `?applicationId=${encodeURIComponent(application.id)}` : '';
+
   switch (application.status) {
     case 'DRAFT':
       return {
         label: 'Complete & Submit Application',
-        to: '/applicant/application',
+        to: `/applicant/application${appQuery}`,
         description: 'Complete your personal, guardian, and address information and submit.',
       };
     case 'SUBMITTED':
@@ -232,7 +234,7 @@ export function getNextAction(
     case 'DOCUMENTS_REJECTED':
       return {
         label: 'Upload Photo & Signature',
-        to: '/applicant/documents',
+        to: `/applicant/documents${appQuery}`,
         description: 'Upload your 300×300 photo and 100×20 signature and submit.',
       };
     case 'DOCUMENTS_VERIFIED':
@@ -240,58 +242,79 @@ export function getNextAction(
     case 'PAYMENT_FAILED':
       return {
         label: 'Complete Fee Payment',
-        to: '/applicant/payment',
+        to: `/applicant/payment${appQuery}`,
         description: 'Pay the application fee to confirm your admission test application.',
       };
     case 'CONFIRMED':
       return {
         label: 'View Admit Card',
-        to: '/applicant/admit-card',
+        to: `/applicant/admit-card${appQuery}`,
         description: 'Admit card will be available soon.',
       };
     case 'ADMIT_CARD_ISSUED':
       return {
         label: 'Download your admit card',
-        to: '/applicant/admit-card',
+        to: `/applicant/admit-card${appQuery}`,
         description: 'Download your admit card.',
       };
     case 'SEAT_ASSIGNED':
       return {
         label: 'View your seat plan',
-        to: '/applicant/seat-plan',
+        to: `/applicant/seat-plan${appQuery}`,
         description: 'View your seat plan.',
       };
     case 'RESULT_PUBLISHED':
       return {
         label: 'View your result',
-        to: '/applicant/result',
+        to: `/applicant/result${appQuery}`,
         description: 'View your result.',
       };
     default:
       return {
         label: 'View Application Status',
-        to: '/applicant/status',
+        to: `/applicant/status${appQuery}`,
         description: 'Track your current admission status.',
       };
   }
 }
 
-function buildInitialFormSnapshot(applicant: Applicant): ApplicationFormData {
+function buildInitialFormSnapshot(
+  applicant: Applicant,
+  priorApplications: Application[] = []
+): ApplicationFormData {
+  const latestPriorSnapshot = [...priorApplications]
+    .filter((a) => Boolean(a.formSnapshot))
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0]?.formSnapshot;
+
   return {
-    dateOfBirth: applicant.dateOfBirth || '',
-    gender: applicant.gender || '',
-    nationality: applicant.nationality || 'Bangladeshi',
-    religion: applicant.religion || '',
-    bloodGroup: applicant.bloodGroup || '',
-    fatherName: applicant.fatherName || applicant.guardianName || '',
-    motherName: applicant.motherName || '',
-    guardianPhone: applicant.guardianPhone || '',
-    guardianOccupation: applicant.guardianOccupation || '',
-    presentAddress: applicant.presentAddress || applicant.address || '',
-    permanentAddress: applicant.permanentAddress || applicant.address || '',
-    sameAsPresentAddress: applicant.sameAsPresentAddress ?? false,
-    district: applicant.district || '',
-    quota: applicant.quota && applicant.quota !== 'General' ? applicant.quota : 'None',
+    dateOfBirth: applicant.dateOfBirth || latestPriorSnapshot?.dateOfBirth || '',
+    gender: applicant.gender || latestPriorSnapshot?.gender || '',
+    nationality: applicant.nationality || latestPriorSnapshot?.nationality || 'Bangladeshi',
+    religion: applicant.religion || latestPriorSnapshot?.religion || '',
+    bloodGroup: applicant.bloodGroup || latestPriorSnapshot?.bloodGroup || '',
+    fatherName:
+      applicant.fatherName || applicant.guardianName || latestPriorSnapshot?.fatherName || '',
+    motherName: applicant.motherName || latestPriorSnapshot?.motherName || '',
+    guardianPhone: applicant.guardianPhone || latestPriorSnapshot?.guardianPhone || '',
+    guardianOccupation:
+      applicant.guardianOccupation || latestPriorSnapshot?.guardianOccupation || '',
+    presentAddress:
+      applicant.presentAddress ||
+      applicant.address ||
+      latestPriorSnapshot?.presentAddress ||
+      '',
+    permanentAddress:
+      applicant.permanentAddress ||
+      applicant.address ||
+      latestPriorSnapshot?.permanentAddress ||
+      '',
+    sameAsPresentAddress:
+      applicant.sameAsPresentAddress ?? latestPriorSnapshot?.sameAsPresentAddress ?? false,
+    district: applicant.district || latestPriorSnapshot?.district || '',
+    quota:
+      applicant.quota && applicant.quota !== 'General'
+        ? applicant.quota
+        : latestPriorSnapshot?.quota || 'None',
   };
 }
 
@@ -568,8 +591,9 @@ export const applicationService = {
     const now = new Date().toISOString();
     const resolvedUnitId = program?.id ?? unitId;
     const resolvedProgramId = program?.id ?? data.programId ?? unitId;
+    const priorApplicantApps = applications.filter((a) => a.applicantId === applicantId);
     const baseForm: ApplicationFormData = applicant
-      ? buildInitialFormSnapshot(applicant)
+      ? buildInitialFormSnapshot(applicant, priorApplicantApps)
       : {
           dateOfBirth: '',
           gender: '',
@@ -606,7 +630,7 @@ export const applicationService = {
       updatedAt: now,
     };
 
-    setCollection(AAMS_STORAGE_KEYS.APPLICATIONS, [...applications, newApplication]);
+    await commitCollection(AAMS_STORAGE_KEYS.APPLICATIONS, [...applications, newApplication]);
     return newApplication;
   },
 
@@ -707,7 +731,7 @@ export const applicationService = {
       updatedAt: new Date().toISOString(),
     };
 
-    setCollection(
+    await commitCollection(
       AAMS_STORAGE_KEYS.APPLICATIONS,
       applications.map((a) => (a.id === applicationId ? updated : a))
     );
@@ -783,11 +807,13 @@ export const applicationService = {
         : appProfile
     );
 
-    setCollection(
-      AAMS_STORAGE_KEYS.APPLICATIONS,
-      applications.map((a) => (a.id === applicationId ? updatedApp : a))
-    );
-    setCollection(AAMS_STORAGE_KEYS.APPLICANTS, updatedApplicants);
+    await commitCollectionsAtomically([
+      {
+        key: AAMS_STORAGE_KEYS.APPLICATIONS,
+        value: applications.map((a) => (a.id === applicationId ? updatedApp : a)),
+      },
+      { key: AAMS_STORAGE_KEYS.APPLICANTS, value: updatedApplicants },
+    ]);
 
     return updatedApp;
   },
@@ -870,11 +896,22 @@ export const applicationService = {
       permanentAddress: form.sameAsPresentAddress ? form.presentAddress : form.permanentAddress,
     };
 
+    const existingDocs = getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS);
+    const appDocs = existingDocs.filter((d) => d.applicationId === applicationId);
+    const applicantDocs = existingDocs.filter((d) => d.applicantId === applicant.id);
+    const autoAttachedDocs = selectReusableDocumentsForApplication(
+      { ...existing, status: 'SUBMITTED' },
+      appDocs,
+      applicantDocs,
+      now
+    );
+
     const updatedApp: Application = {
       ...existing,
       status: 'SUBMITTED',
       eligibilityStatus: 'ELIGIBLE',
       formSnapshot: normalizedForm,
+      documentsAutoAttached: autoAttachedDocs.length > 0 ? true : existing.documentsAutoAttached,
       submittedAt: now,
       updatedAt: now,
     };
@@ -882,6 +919,8 @@ export const applicationService = {
     const nextApplications = applications.map((a) =>
       a.id === applicationId ? updatedApp : a
     );
+    const nextDocuments =
+      autoAttachedDocs.length > 0 ? [...existingDocs, ...autoAttachedDocs] : existingDocs;
     const nextApplicants = applicants.map((a) =>
       a.id === applicant.id
         ? {
@@ -913,6 +952,7 @@ export const applicationService = {
     const submittedNotification: Notification = {
       id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       userId: user.id,
+      applicationId: updatedApp.id,
       title: 'Application submitted',
       message: `Your application ${updatedApp.applicationNo} for Unit ${program.unitCode} (${program.name}) has been submitted.`,
       isRead: false,
@@ -920,32 +960,16 @@ export const applicationService = {
     };
     const nextNotifications = [submittedNotification, ...existingNotifications];
 
-    // Atomic localStorage commit with rollback on failure
-    const prevAppsRaw = getStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS);
-    const prevApplicantsRaw = getStorageItem(AAMS_STORAGE_KEYS.APPLICANTS);
-    const prevNotificationsRaw = getStorageItem(AAMS_STORAGE_KEYS.NOTIFICATIONS);
-
-    try {
-      setCollection(AAMS_STORAGE_KEYS.APPLICATIONS, nextApplications);
-      setCollection(AAMS_STORAGE_KEYS.APPLICANTS, nextApplicants);
-      setCollection(AAMS_STORAGE_KEYS.NOTIFICATIONS, nextNotifications);
-    } catch (err) {
-      if (prevAppsRaw !== null) setStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS, prevAppsRaw);
-      else removeStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS);
-
-      if (prevApplicantsRaw !== null) {
-        setStorageItem(AAMS_STORAGE_KEYS.APPLICANTS, prevApplicantsRaw);
-      } else {
-        removeStorageItem(AAMS_STORAGE_KEYS.APPLICANTS);
-      }
-
-      if (prevNotificationsRaw !== null) {
-        setStorageItem(AAMS_STORAGE_KEYS.NOTIFICATIONS, prevNotificationsRaw);
-      } else {
-        removeStorageItem(AAMS_STORAGE_KEYS.NOTIFICATIONS);
-      }
-      throw err;
+    const writes: Array<{ key: string; value: unknown[] }> = [
+      { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApplications },
+      { key: AAMS_STORAGE_KEYS.APPLICANTS, value: nextApplicants },
+      { key: AAMS_STORAGE_KEYS.NOTIFICATIONS, value: nextNotifications },
+    ];
+    if (autoAttachedDocs.length > 0) {
+      writes.push({ key: AAMS_STORAGE_KEYS.DOCUMENTS, value: nextDocuments });
     }
+
+    await commitCollectionsAtomically(writes);
 
     return updatedApp;
   },

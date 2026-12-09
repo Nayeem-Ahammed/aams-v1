@@ -11,12 +11,10 @@ import type {
 } from '../data/types';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
+  ensurePublicCatalogLoaded,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import { ApiError, apiRequest } from '../lib/apiClient';
@@ -35,24 +33,6 @@ export interface SaveProgramInput {
   allowedGroups: AcademicGroup[];
   examDate: string;
   examTime: string;
-}
-
-function commitProgramAtomically(
-  writes: Array<{ key: string; value: unknown[] }>
-): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-  try {
-    writes.forEach(({ key, value }) => setCollection(key, value));
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 function validateProgramInput(input: SaveProgramInput): void {
@@ -125,6 +105,7 @@ export const programService = {
     }
 
     initializeSeedData();
+    await ensurePublicCatalogLoaded();
     await simulatedDelay();
     const programs = getCollection<Program>(AAMS_STORAGE_KEYS.PROGRAMS);
     if (!cycleId) return programs;
@@ -149,6 +130,7 @@ export const programService = {
     }
 
     initializeSeedData();
+    await ensurePublicCatalogLoaded();
     await simulatedDelay();
     const programs = getCollection<Program>(AAMS_STORAGE_KEYS.PROGRAMS);
     return programs.find((program) => program.id === programId) ?? null;
@@ -226,7 +208,7 @@ export const programService = {
       createdAt: new Date().toISOString(),
     };
 
-    commitProgramAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.PROGRAMS, value: [...programs, created] },
       { key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [auditEntry, ...auditLogs] },
     ]);
@@ -340,7 +322,7 @@ export const programService = {
       });
     }
 
-    commitProgramAtomically(writes);
+    await commitCollectionsAtomically(writes);
     return updated;
   },
 };

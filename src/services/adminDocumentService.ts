@@ -2,12 +2,9 @@ import { isApiMode } from '../config/dataSource';
 import { ADMIN_REJECTION_MIN_REASON_LENGTH, DOCUMENT_RULES } from '../data/documentRules';
 import {
   AAMS_STORAGE_KEYS,
+  commitCollectionsAtomically,
   getCollection,
-  getStorageItem,
   initializeSeedData,
-  removeStorageItem,
-  setCollection,
-  setStorageItem,
   simulatedDelay,
 } from '../data/store';
 import type {
@@ -58,25 +55,6 @@ export interface AdminExceptionDetail {
   documents: Document[];
   exceptionReasons: string[];
   auditLogs: AdminAuditTrailEntry[];
-}
-
-function commitAdminCollectionsAtomically(writes: Array<{ key: string; value: unknown[] }>): void {
-  const snapshots = writes.map(({ key }) => ({
-    key,
-    prevRaw: getStorageItem(key),
-  }));
-
-  try {
-    writes.forEach(({ key, value }) => {
-      setCollection(key, value);
-    });
-  } catch (err) {
-    snapshots.forEach(({ key, prevRaw }) => {
-      if (prevRaw !== null) setStorageItem(key, prevRaw);
-      else removeStorageItem(key);
-    });
-    throw err;
-  }
 }
 
 function summarizeReasons(app: Application, docs: Document[]): string {
@@ -397,7 +375,7 @@ export const adminDocumentService = {
       });
     }
 
-    commitAdminCollectionsAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.DOCUMENTS, value: updatedDocs },
       { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApplications },
       { key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [auditEntry, ...auditLogs] },
@@ -529,7 +507,7 @@ export const adminDocumentService = {
       });
     }
 
-    commitAdminCollectionsAtomically([
+    await commitCollectionsAtomically([
       { key: AAMS_STORAGE_KEYS.DOCUMENTS, value: updatedDocs },
       { key: AAMS_STORAGE_KEYS.APPLICATIONS, value: nextApplications },
       { key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [auditEntry, ...auditLogs] },

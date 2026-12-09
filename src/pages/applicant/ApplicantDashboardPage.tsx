@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   Bell,
@@ -98,6 +98,8 @@ export function extractAcademicOverview(
 export function ApplicantDashboardPage() {
   const mountedRef = useRef(true);
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedAppId = searchParams.get('applicationId') ?? undefined;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -110,6 +112,7 @@ export function ApplicantDashboardPage() {
   const [programsById, setProgramsById] = useState<Record<string, Program>>({});
   const [seatViewsByAppId, setSeatViewsByAppId] = useState<Record<string, ApplicantSeatView>>({});
   const [admitCardsByAppId, setAdmitCardsByAppId] = useState<Record<string, ApplicantAdmitCardView>>({});
+  const [resultsByAppId, setResultsByAppId] = useState<Record<string, ApplicantResultView>>({});
   const [application, setApplication] = useState<Application | null>(null);
   const [program, setProgram] = useState<Program | null>(null);
   const [checklist, setChecklist] = useState<DocumentChecklistItem[]>([]);
@@ -162,11 +165,9 @@ export function ApplicantDashboardPage() {
           serverVerification,
           apps,
           paymentList,
-          admitCard,
           admitCardsList,
-          seat,
           seatViews,
-          result,
+          resultViews,
         ] = await Promise.all([
           academicRecordService.getMyAcademicRecord(applicantProfile.id),
           isApiMode()
@@ -177,13 +178,49 @@ export function ApplicantDashboardPage() {
             activeCycle?.id
           ),
           paymentService.getMyPayments(applicantProfile.id).catch(() => []),
-          admitCardService.getMyAdmitCard(applicantProfile.id).catch(() => null),
           admitCardService.getMyAdmitCards(applicantProfile.id).catch(() => []),
-          seatPlanService.getMySeat(applicantProfile.id).catch(() => null),
           seatPlanService.getMySeats(applicantProfile.id).catch(() => []),
-          resultService.getMyResult(applicantProfile.id).catch(() => null),
+          resultService.getMyResults(applicantProfile.id).catch(() => []),
         ]);
-        const app = apps[0] ?? null;
+        const app =
+          (requestedAppId ? apps.find((a) => a.id === requestedAppId) : undefined) ??
+          apps.find((a) => a.status !== 'DRAFT') ??
+          apps[0] ??
+          null;
+
+        const admitCardMap: Record<string, ApplicantAdmitCardView> = {};
+        for (const cv of admitCardsList) {
+          admitCardMap[cv.application.id] = cv;
+        }
+
+        const seatMap: Record<string, ApplicantSeatView> = {};
+        for (const sv of seatViews) {
+          if (sv.application) {
+            seatMap[sv.application.id] = sv;
+          }
+        }
+
+        const resultMap: Record<string, ApplicantResultView> = {};
+        for (const rv of resultViews) {
+          if (rv.application) {
+            resultMap[rv.application.id] = rv;
+          }
+        }
+
+        const [admitCard, seat, result] = app
+          ? await Promise.all([
+              admitCardMap[app.id]
+                ? Promise.resolve(admitCardMap[app.id])
+                : admitCardService.getMyAdmitCard(applicantProfile.id, app.id).catch(() => null),
+              seatMap[app.id]
+                ? Promise.resolve(seatMap[app.id])
+                : seatPlanService.getMySeat(applicantProfile.id, app.id).catch(() => null),
+              resultMap[app.id]
+                ? Promise.resolve(resultMap[app.id])
+                : resultService.getMyResult(applicantProfile.id, app.id).catch(() => null),
+            ])
+          : [null, null, null];
+
         if (!mountedRef.current) return;
         setAcademicRecord(record);
         setVerification(serverVerification);
@@ -193,20 +230,9 @@ export function ApplicantDashboardPage() {
         setAdmitCardView(admitCard);
         setSeatView(seat);
         setResultView(result);
-
-        const admitCardMap: Record<string, ApplicantAdmitCardView> = {};
-        for (const cv of admitCardsList) {
-          admitCardMap[cv.application.id] = cv;
-        }
         setAdmitCardsByAppId(admitCardMap);
-
-        const seatMap: Record<string, ApplicantSeatView> = {};
-        for (const sv of seatViews) {
-          if (sv.application) {
-            seatMap[sv.application.id] = sv;
-          }
-        }
         setSeatViewsByAppId(seatMap);
+        setResultsByAppId(resultMap);
 
         const progEntries = await Promise.all(
           Array.from(new Set(apps.map((a) => a.programId))).map(async (pid) => {
@@ -243,7 +269,7 @@ export function ApplicantDashboardPage() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [requestedAppId]);
 
   useEffect(() => {
     void loadDashboard();
@@ -447,7 +473,11 @@ export function ApplicantDashboardPage() {
           </div>
 
           <Link
-            to="/applicant/status"
+            to={
+              application
+                ? `/applicant/status?applicationId=${encodeURIComponent(application.id)}`
+                : '/applicant/status'
+            }
             className="inline-flex items-center gap-1 text-xs font-semibold text-cou-blue hover:underline whitespace-nowrap shrink-0"
           >
             <span>Open Full Application Status</span>
@@ -456,6 +486,33 @@ export function ApplicantDashboardPage() {
         </div>
 
         <div className="space-y-4 p-5">
+          {applications.length > 1 && (
+            <div
+              role="group"
+              aria-label="Select application unit overview"
+              className="flex flex-wrap items-center gap-2"
+            >
+              <span className="text-xs font-semibold text-cou-text-muted">Viewing Unit:</span>
+              {applications.map((a) => {
+                const p = programsById[a.programId];
+                const active = application?.id === a.id;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setSearchParams({ applicationId: a.id })}
+                    className={`min-h-[32px] rounded-[4px] border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'border-cou-blue bg-cou-blue text-white'
+                        : 'border-cou-border bg-white text-cou-text-main hover:border-cou-blue hover:text-cou-blue'
+                    }`}
+                  >
+                    {p ? `Unit ${p.unitCode}` : a.applicationNo}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {/* Thin Progress Bar */}
           <div className="h-2 w-full overflow-hidden rounded-full bg-cou-bg-page border border-cou-border/70">
             <div
@@ -511,6 +568,8 @@ export function ApplicantDashboardPage() {
               const appProgram = programsById[app.programId];
               const appSeatView = seatViewsByAppId[app.id];
               const appAdmitCard = admitCardsByAppId[app.id];
+              const appResultView = resultsByAppId[app.id];
+              const appNextAction = getNextAction(app, academicOverview.hasRecord);
               const isPaid =
                 payments.some((p) => p.applicationId === app.id && p.status === 'PAID') ||
                 ['CONFIRMED', 'ADMIT_CARD_ISSUED', 'SEAT_ASSIGNED', 'RESULT_PUBLISHED'].includes(
@@ -520,6 +579,8 @@ export function ApplicantDashboardPage() {
                 isPaid &&
                 (Boolean(appAdmitCard) ||
                   (appSeatView?.state === 'PUBLISHED' && Boolean(appSeatView.seat)));
+              const hasPublishedResult =
+                appResultView?.state === 'PUBLISHED' && Boolean(appResultView.result);
 
               return (
                 <li
@@ -544,11 +605,22 @@ export function ApplicantDashboardPage() {
                       {appSeatView?.state === 'PUBLISHED'
                         ? `Published (Room ${appSeatView.seat?.roomNumber}, Seat ${appSeatView.seat?.seatNumber})`
                         : 'Pending publication'}
+                      {hasPublishedResult && appResultView.result
+                        ? ` · Result: ${appResultView.result.passStatus} (${appResultView.result.totalMarks}/${appResultView.result.maxTotalMarks})`
+                        : ''}
                     </p>
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {canOpenAdmitCard ? (
+                    <Link
+                      to={appNextAction.to}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[4px] border border-cou-blue bg-white px-3 py-1.5 text-xs font-semibold text-cou-blue hover:bg-cou-blue-light/40 whitespace-nowrap"
+                    >
+                      <span>{appNextAction.label}</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+
+                    {canOpenAdmitCard && (
                       <Link
                         to={`/applicant/admit-card?applicationId=${encodeURIComponent(app.id)}`}
                         className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[4px] bg-cou-blue px-3 py-1.5 text-xs font-semibold text-white hover:bg-cou-blue-dark whitespace-nowrap"
@@ -556,20 +628,32 @@ export function ApplicantDashboardPage() {
                         <IdCard className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Admit Card</span>
                       </Link>
-                    ) : (
-                      <Link
-                        to={`/applicant/status?applicationId=${encodeURIComponent(app.id)}`}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[4px] border border-cou-border bg-white px-3 py-1.5 text-xs font-semibold text-cou-text-main hover:bg-cou-bg-page whitespace-nowrap"
-                      >
-                        <span>View Status</span>
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Link>
                     )}
+
+                    <Link
+                      to={`/applicant/status?applicationId=${encodeURIComponent(app.id)}`}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[4px] border border-cou-border bg-white px-3 py-1.5 text-xs font-semibold text-cou-text-main hover:bg-cou-bg-page whitespace-nowrap"
+                    >
+                      <span>View Status</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
                   </div>
                 </li>
               );
             })}
           </ul>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-cou-border pt-3 text-xs">
+            <span className="text-cou-text-muted">
+              Want to apply for another eligible unit? Your saved profile and documents carry forward automatically.
+            </span>
+            <Link
+              to="/applicant/eligibility"
+              className="inline-flex items-center gap-1 font-semibold text-cou-blue hover:underline whitespace-nowrap"
+            >
+              <span>Apply to Another Unit</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
         </Card>
       )}
 

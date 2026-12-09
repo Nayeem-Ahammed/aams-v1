@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   CheckCircle2,
@@ -13,7 +13,7 @@ import {
   PAYMENT_PROCESSING_DELAY_MS,
   SIMULATED_PAYMENT_METHODS,
 } from '../../data/paymentRules';
-import type { PaymentAttempt, PaymentReceipt } from '../../data/types';
+import type { Application, PaymentAttempt, PaymentReceipt, Program } from '../../data/types';
 import {
   Alert,
   Breadcrumb,
@@ -39,6 +39,7 @@ import { cycleService } from '../../services/cycleService';
 import { documentService } from '../../services/documentService';
 import type { SimulatedGatewayOutcome } from '../../services/paymentGateway';
 import { paymentService, type PaymentSummary } from '../../services/paymentService';
+import { programService } from '../../services/programService';
 import { downloadPaymentReceiptPdf } from '../../utils/paymentReceiptPdf';
 
 const COU_LOGO_URL = '/assets/aistudio/cou-logo_1054cf99.png';
@@ -158,10 +159,14 @@ function amountToWordsBDT(total: number): string {
 export function ApplicantPaymentPage() {
   const toast = useToast();
   const mountedRef = useRef(true);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedAppId = searchParams.get('applicationId') ?? undefined;
   const receiptPrintRef = useRef<HTMLDivElement | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [programsById, setProgramsById] = useState<Record<string, Program>>({});
   const [summary, setSummary] = useState<PaymentSummary | null>(null);
   const [applicantPhone, setApplicantPhone] = useState<string>('');
   const [applicantPhotoUrl, setApplicantPhotoUrl] = useState<string | null>(null);
@@ -219,22 +224,36 @@ export function ApplicantPaymentPage() {
 
       const apps = activeCycle
         ? await applicationService.getApplicationsByApplicant(applicant.id, activeCycle.id)
-        : [];
+        : await applicationService.getApplicationsByApplicant(applicant.id);
+      if (!mountedRef.current) return;
+
+      const progEntries = await Promise.all(
+        Array.from(new Set(apps.map((a) => a.programId))).map(async (pid) => {
+          const p = await programService.getProgramById(pid).catch(() => null);
+          return p ? ([pid, p] as const) : null;
+        })
+      );
+      if (!mountedRef.current) return;
+      const progMap: Record<string, Program> = {};
+      for (const entry of progEntries) {
+        if (entry) progMap[entry[0]] = entry[1];
+      }
+      setApplications(apps);
+      setProgramsById(progMap);
+
       const app =
+        (requestedAppId ? apps.find((a) => a.id === requestedAppId) : undefined) ??
         apps.find((a) =>
-          [
-            'DOCUMENTS_VERIFIED',
-            'PAYMENT_PENDING',
-            'PAYMENT_FAILED',
-            'CONFIRMED',
-            'ADMIT_CARD_ISSUED',
-            'SEAT_ASSIGNED',
-            'RESULT_PUBLISHED',
-          ].includes(a.status)
+          ['DOCUMENTS_VERIFIED', 'PAYMENT_PENDING', 'PAYMENT_FAILED'].includes(a.status)
         ) ??
+        apps.find((a) =>
+          ['CONFIRMED', 'ADMIT_CARD_ISSUED', 'SEAT_ASSIGNED', 'RESULT_PUBLISHED'].includes(
+            a.status
+          )
+        ) ??
+        apps.find((a) => a.status !== 'DRAFT') ??
         apps[0] ??
         null;
-      if (!mountedRef.current) return;
       if (!app) {
         setSummary(null);
         setLoading(false);
@@ -277,7 +296,7 @@ export function ApplicantPaymentPage() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [requestedAppId]);
 
   useEffect(() => {
     void loadPage();
@@ -511,6 +530,35 @@ export function ApplicantPaymentPage() {
     return <ErrorState message={error} onRetry={() => void loadPage()} />;
   }
 
+  const unitSwitcher =
+    applications.length > 1 ? (
+      <div
+        role="group"
+        aria-label="Select application unit"
+        className="flex flex-wrap items-center gap-2"
+      >
+        <span className="text-xs font-semibold text-cou-text-muted">Unit Application:</span>
+        {applications.map((a) => {
+          const p = programsById[a.programId];
+          const active = summary?.application.id === a.id;
+          return (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => setSearchParams({ applicationId: a.id })}
+              className={`min-h-[34px] rounded-[4px] border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                active
+                  ? 'border-cou-blue bg-cou-blue text-white'
+                  : 'border-cou-border bg-white text-cou-text-main hover:border-cou-blue hover:text-cou-blue'
+              }`}
+            >
+              {p ? `Unit ${p.unitCode}` : a.applicationNo}
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
+
   if (!summary) {
     return (
       <div className="mx-auto max-w-[1040px] space-y-6">
@@ -525,6 +573,8 @@ export function ApplicantPaymentPage() {
             Application Fee Payment
           </h1>
         </header>
+
+        {unitSwitcher}
 
         <Card banner="Payment Locked">
           <EmptyState
@@ -547,7 +597,10 @@ export function ApplicantPaymentPage() {
 
   if (summary.isEarlierThanVerified) {
     const isDraft = summary.application.status === 'DRAFT';
-    const targetRoute = isDraft ? '/applicant/application' : '/applicant/documents';
+    const appQuery = `?applicationId=${encodeURIComponent(summary.application.id)}`;
+    const targetRoute = isDraft
+      ? `/applicant/application${appQuery}`
+      : `/applicant/documents${appQuery}`;
     const targetLabel = isDraft ? 'Complete Application' : 'Go to Document Upload';
 
     return (
@@ -566,6 +619,8 @@ export function ApplicantPaymentPage() {
             Application {summary.application.applicationNo} · {summary.program.name}
           </p>
         </header>
+
+        {unitSwitcher}
 
         <Card banner="Payment Locked">
           <EmptyState
@@ -610,6 +665,8 @@ export function ApplicantPaymentPage() {
           Review your fee invoice and complete simulated payment before {summary.cycle.applicationEnd}.
         </p>
       </header>
+
+      {unitSwitcher}
 
       {!summary.cycleOpen && showPaySection && (
         <Alert

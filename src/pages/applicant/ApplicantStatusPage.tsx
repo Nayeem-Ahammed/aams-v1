@@ -111,7 +111,7 @@ export function ApplicantStatusPage() {
       const [admitCard, seat, result] = await Promise.all([
         admitCardService.getMyAdmitCard(applicant.id, app?.id).catch(() => null),
         seatPlanService.getMySeat(applicant.id, app?.id).catch(() => null),
-        resultService.getMyResult(applicant.id).catch(() => null),
+        resultService.getMyResult(applicant.id, app?.id).catch(() => null),
       ]);
 
       if (!mountedRef.current) return;
