@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, CreditCard, Printer, Receipt } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  CreditCard,
+  Download,
+  Receipt,
+  User as UserIcon,
+} from 'lucide-react';
 import {
   formatCurrencyBDT,
   PAYMENT_PROCESSING_DELAY_MS,
@@ -29,8 +36,12 @@ import { applicantProfileService } from '../../services/applicantProfileService'
 import { applicationService } from '../../services/applicationService';
 import { authService } from '../../services/authService';
 import { cycleService } from '../../services/cycleService';
+import { documentService } from '../../services/documentService';
 import type { SimulatedGatewayOutcome } from '../../services/paymentGateway';
 import { paymentService, type PaymentSummary } from '../../services/paymentService';
+import { downloadPaymentReceiptPdf } from '../../utils/paymentReceiptPdf';
+
+const COU_LOGO_URL = '/assets/aistudio/cou-logo_1054cf99.png';
 
 function formatDateTime(iso?: string): string {
   if (!iso) return '—';
@@ -45,14 +56,116 @@ function formatDateTime(iso?: string): string {
   });
 }
 
+function formatReceiptDate(iso?: string): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleDateString('en-US', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+function formatAmountNumber(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return safe.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function integerToWords(n: number): string {
+  const ones = [
+    '',
+    'One',
+    'Two',
+    'Three',
+    'Four',
+    'Five',
+    'Six',
+    'Seven',
+    'Eight',
+    'Nine',
+    'Ten',
+    'Eleven',
+    'Twelve',
+    'Thirteen',
+    'Fourteen',
+    'Fifteen',
+    'Sixteen',
+    'Seventeen',
+    'Eighteen',
+    'Nineteen',
+  ];
+  const tens = [
+    '',
+    '',
+    'Twenty',
+    'Thirty',
+    'Forty',
+    'Fifty',
+    'Sixty',
+    'Seventy',
+    'Eighty',
+    'Ninety',
+  ];
+
+  const belowThousand = (num: number): string => {
+    const parts: string[] = [];
+    let rem = num;
+    if (rem >= 100) {
+      parts.push(`${ones[Math.floor(rem / 100)]} Hundred`);
+      rem %= 100;
+    }
+    if (rem >= 20) {
+      parts.push(tens[Math.floor(rem / 10)]);
+      if (rem % 10 > 0) parts.push(ones[rem % 10]);
+    } else if (rem > 0) {
+      parts.push(ones[rem]);
+    }
+    return parts.join(' ');
+  };
+
+  if (n === 0) return 'Zero';
+  const scales = ['', 'Thousand', 'Million', 'Billion'];
+  const words: string[] = [];
+  let scaleIdx = 0;
+  let rem = Math.floor(Math.abs(n));
+
+  while (rem > 0) {
+    const chunk = rem % 1000;
+    if (chunk > 0) {
+      const chunkWords = belowThousand(chunk);
+      words.unshift(scales[scaleIdx] ? `${chunkWords} ${scales[scaleIdx]}` : chunkWords);
+    }
+    rem = Math.floor(rem / 1000);
+    scaleIdx += 1;
+  }
+  return words.join(' ');
+}
+
+function amountToWordsBDT(total: number): string {
+  const safe = Number.isFinite(total) && total >= 0 ? total : 0;
+  const whole = Math.floor(safe);
+  const paisa = Math.round((safe - whole) * 100);
+  if (paisa > 0) {
+    return `${integerToWords(whole)} Taka and ${integerToWords(paisa)} Paisa Only`;
+  }
+  return `${integerToWords(whole)} Taka Only`;
+}
+
 export function ApplicantPaymentPage() {
   const toast = useToast();
   const mountedRef = useRef(true);
+  const receiptPrintRef = useRef<HTMLDivElement | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<PaymentSummary | null>(null);
   const [applicantPhone, setApplicantPhone] = useState<string>('');
+  const [applicantPhotoUrl, setApplicantPhotoUrl] = useState<string | null>(null);
+  const [logoLoadError, setLogoLoadError] = useState(false);
 
   const [selectedMethod, setSelectedMethod] = useState<string>(SIMULATED_PAYMENT_METHODS[0]);
   // DEV-ONLY: Simulator outcome toggle for Phase 1 payment prototype.
@@ -66,12 +179,15 @@ export function ApplicantPaymentPage() {
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<PaymentReceipt | null>(null);
+  const [pdfGenerating, setPdfGenerating] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      document.documentElement.classList.remove('aams-printing-receipt-html');
       document.body.classList.remove('aams-printing-receipt');
+      document.getElementById('aams-direct-print-sheet')?.remove();
     };
   }, []);
 
@@ -101,10 +217,23 @@ export function ApplicantPaymentPage() {
         return;
       }
 
-      // Note: applicationService remains on localStorage until B4 is wired.
-      const app = activeCycle
-        ? await applicationService.getMyApplication(applicant.id, activeCycle.id)
-        : null;
+      const apps = activeCycle
+        ? await applicationService.getApplicationsByApplicant(applicant.id, activeCycle.id)
+        : [];
+      const app =
+        apps.find((a) =>
+          [
+            'DOCUMENTS_VERIFIED',
+            'PAYMENT_PENDING',
+            'PAYMENT_FAILED',
+            'CONFIRMED',
+            'ADMIT_CARD_ISSUED',
+            'SEAT_ASSIGNED',
+            'RESULT_PUBLISHED',
+          ].includes(a.status)
+        ) ??
+        apps[0] ??
+        null;
       if (!mountedRef.current) return;
       if (!app) {
         setSummary(null);
@@ -126,6 +255,20 @@ export function ApplicantPaymentPage() {
         if (!mountedRef.current) return;
       }
 
+      let photoUrl: string | null = applicant.profilePhotoDataUrl || null;
+      try {
+        const checklist = await documentService.getDocumentChecklist(app.id);
+        const photoItem = checklist.find((item) => item.docType === 'PHOTO');
+        const docPhoto = photoItem?.previewDataUrl ?? photoItem?.document?.previewDataUrl ?? null;
+        if (docPhoto) {
+          photoUrl = docPhoto;
+        }
+      } catch {
+        // Keep profilePhotoDataUrl fallback if checklist is unavailable
+      }
+      if (!mountedRef.current) return;
+
+      setApplicantPhotoUrl(photoUrl);
       setSummary(currentSummary);
       setLoading(false);
     } catch (err) {
@@ -213,15 +356,73 @@ export function ApplicantPaymentPage() {
     }
   };
 
-  const handlePrintReceipt = () => {
-    document.body.classList.add('aams-printing-receipt');
-    const cleanup = () => {
-      document.body.classList.remove('aams-printing-receipt');
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    window.print();
-    window.setTimeout(cleanup, 800);
+  const handlePrintReceipt = async () => {
+    if (!receipt || !summary || pdfGenerating) return;
+
+    const inIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
+    if (!inIframe) {
+      const sourceNode = receiptPrintRef.current;
+      if (sourceNode) {
+        document.getElementById('aams-direct-print-sheet')?.remove();
+
+        const printSheet = document.createElement('div');
+        printSheet.id = 'aams-direct-print-sheet';
+        printSheet.appendChild(sourceNode.cloneNode(true));
+        document.body.appendChild(printSheet);
+
+        document.documentElement.classList.add('aams-printing-receipt-html');
+        document.body.classList.add('aams-printing-receipt');
+
+        let cleaned = false;
+        const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          document.documentElement.classList.remove('aams-printing-receipt-html');
+          document.body.classList.remove('aams-printing-receipt');
+          printSheet.remove();
+          window.removeEventListener('afterprint', cleanup);
+        };
+
+        window.addEventListener('afterprint', cleanup);
+        window.print();
+        window.setTimeout(cleanup, 60000);
+        return;
+      }
+    }
+
+    setPdfGenerating(true);
+    try {
+      await downloadPaymentReceiptPdf({
+        receipt,
+        cycleName: summary.cycle.name,
+        applicantPhone,
+        logoUrl: COU_LOGO_URL,
+        applicantPhotoUrl,
+        formattedDate: formatReceiptDate(receipt.paidAt),
+        formattedPaidAt: formatDateTime(receipt.paidAt),
+        amountInWords: amountToWordsBDT(receipt.amount),
+      });
+      if (mountedRef.current) {
+        toast.success('Payment receipt PDF downloaded.');
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        toast.error(
+          err instanceof Error ? err.message : 'Unable to generate payment receipt PDF.'
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setPdfGenerating(false);
+      }
+    }
   };
 
   const historyColumns: TableColumn<PaymentAttempt>[] = useMemo(
@@ -672,12 +873,12 @@ export function ApplicantPaymentPage() {
         loading={processing}
       />
 
-      {/* Printable Receipt Modal */}
+      {/* Printable A4 Payment Slip Modal */}
       <Modal
         open={receiptOpen}
         onClose={() => setReceiptOpen(false)}
-        title="Simulated Payment Receipt"
-        size="lg"
+        title="Payment Receipt"
+        size="xl"
         footer={
           <div className="aams-no-print flex w-full flex-wrap items-center justify-end gap-2.5">
             <Button
@@ -688,51 +889,22 @@ export function ApplicantPaymentPage() {
             >
               Close
             </Button>
-            {receipt && !receiptLoading && (
-              <a
-                href={`/payment-receipt.html?${new URLSearchParams({
-                  cycle: summary.cycle.name,
-                  receiptNo: receipt.invoiceNo,
-                  date: new Date(receipt.paidAt).toLocaleDateString('en-US', {
-                    day: '2-digit',
-                    month: 'long',
-                    year: 'numeric',
-                  }),
-                  name: receipt.applicantName,
-                  unit: receipt.unitCode,
-                  roll: receipt.applicationNo,
-                  mobile: applicantPhone || '—',
-                  transactionId: receipt.transactionId,
-                  method: receipt.method,
-                  paidAt: formatDateTime(receipt.paidAt),
-                  description: `Application Fee - Unit ${receipt.unitCode}`,
-                  fee: String(receipt.amount),
-                  serviceCharge: '0',
-                  status: receipt.status,
-                }).toString()}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[40px] w-full sm:w-auto items-center justify-center gap-2 rounded-[4px] border border-cou-border bg-white px-4 py-2 text-sm font-semibold text-cou-text-main hover:bg-cou-bg-muted"
-              >
-                <Receipt className="h-4 w-4 text-cou-blue" aria-hidden="true" />
-                <span>A4 Print Sheet</span>
-              </a>
-            )}
             <Button
               type="button"
               variant="primary-blue"
-              disabled={!receipt || receiptLoading}
-              onClick={handlePrintReceipt}
+              loading={pdfGenerating}
+              disabled={!receipt || receiptLoading || pdfGenerating}
+              onClick={() => void handlePrintReceipt()}
               className="w-full sm:w-auto"
             >
-              <Printer className="h-4 w-4" aria-hidden="true" />
-              <span>Print / Save as PDF</span>
+              {!pdfGenerating && <Download className="h-4 w-4" aria-hidden="true" />}
+              <span>{pdfGenerating ? 'Preparing PDF...' : 'Print / Save as PDF'}</span>
             </Button>
           </div>
         }
       >
         {receiptLoading ? (
-          <LoadingState rows={4} label="Preparing simulated payment receipt..." />
+          <LoadingState rows={4} label="Preparing payment receipt..." />
         ) : receiptError ? (
           <ErrorState
             message={receiptError}
@@ -743,50 +915,250 @@ export function ApplicantPaymentPage() {
             }}
           />
         ) : receipt ? (
-          <div className="aams-print-receipt-root space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-cou-border pb-4">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-cou-blue">
-                  Automated Admission Management System (AAMS)
-                </p>
-                <h3 className="text-lg font-bold text-cou-text-main">
-                  Admission Fee Payment Receipt
-                </h3>
-                <p className="mt-0.5 text-xs text-cou-text-muted">
-                  {receipt.simulatedNote}
-                </p>
+          <div ref={receiptPrintRef} className="aams-print-receipt-root">
+            <section
+              aria-label="Comilla University Payment Receipt"
+              className="border-2 border-[#14213d] bg-white p-4 sm:p-7 text-[#14213d]"
+            >
+              {/* 1. Header Row: CoU Logo + Title + Applicant Photo */}
+              <header className="grid grid-cols-[64px_1fr_64px] sm:grid-cols-[88px_1fr_80px] items-center gap-3 sm:gap-4 border-b-[1.5px] border-[#0b5d3b] pb-3.5">
+                <div className="flex h-16 w-16 sm:h-[84px] sm:w-[84px] items-center justify-center">
+                  {!logoLoadError ? (
+                    <img
+                      src={COU_LOGO_URL}
+                      alt="Comilla University logo"
+                      onError={() => setLogoLoadError(true)}
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <svg
+                      viewBox="0 0 100 100"
+                      role="img"
+                      aria-label="Comilla University circular emblem"
+                      className="h-full w-full"
+                    >
+                      <circle cx="50" cy="50" r="46" fill="#0b5d3b" />
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="40"
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="2"
+                      />
+                      <text
+                        x="50"
+                        y="57"
+                        textAnchor="middle"
+                        fill="#ffffff"
+                        fontFamily="Georgia, 'Times New Roman', serif"
+                        fontSize="26"
+                        fontWeight="700"
+                      >
+                        CoU
+                      </text>
+                    </svg>
+                  )}
+                </div>
+
+                <div className="text-center">
+                  <h2 className="font-serif text-lg sm:text-[24px] font-bold leading-tight text-[#0b5d3b]">
+                    Comilla University
+                  </h2>
+                  <p className="mt-1 font-serif text-xs sm:text-sm font-semibold text-[#14213d]">
+                    Undergraduate Admission Test {summary.cycle.name}
+                  </p>
+                </div>
+
+                <div className="flex h-20 w-16 sm:h-[94px] sm:w-[78px] shrink-0 items-center justify-center overflow-hidden border border-[#14213d] bg-[#f8fafc] justify-self-end">
+                  {applicantPhotoUrl ? (
+                    <img
+                      src={applicantPhotoUrl}
+                      alt={receipt.applicantName}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center justify-center gap-1 p-1 text-center text-slate-400">
+                      <UserIcon className="h-6 w-6" aria-hidden="true" />
+                      <span className="text-[9px] font-medium leading-none">Photo</span>
+                    </div>
+                  )}
+                </div>
+              </header>
+
+              {/* 2. Center Title Badge */}
+              <div className="my-3.5 text-center">
+                <span className="inline-block rounded-full border-[1.5px] border-[#0b5d3b] bg-white px-6 py-1 font-serif text-xs sm:text-sm font-bold tracking-wider text-[#0b5d3b]">
+                  Payment Receipt
+                </span>
               </div>
-              <StatusBadge status={receipt.status} />
-            </div>
 
-            <Alert
-              variant="info"
-              title="Simulated payment receipt"
-              message="This receipt confirms a simulated Phase 1 prototype payment transaction recorded in the local admission portal."
-            />
+              {/* 3. Meta Row */}
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-y border-[#b8c4d4] px-2 py-2 text-xs sm:text-sm font-semibold text-[#14213d]">
+                <span>
+                  Receipt No :{' '}
+                  <strong className="font-bold text-[#0b5d3b] tabular-nums">
+                    {receipt.invoiceNo}
+                  </strong>
+                </span>
+                <span>
+                  Date :{' '}
+                  <strong className="font-bold text-[#0b5d3b] tabular-nums">
+                    {formatReceiptDate(receipt.paidAt)}
+                  </strong>
+                </span>
+              </div>
 
-            <dl className="rounded-[4px] border border-cou-border bg-white px-4 py-2">
-              <InfoRow label="Invoice No" value={receipt.invoiceNo} />
-              <InfoRow label="Transaction ID" value={receipt.transactionId} />
-              <InfoRow label="Application No" value={receipt.applicationNo} />
-              <InfoRow label="Applicant Name" value={receipt.applicantName} tabular={false} />
-              <InfoRow label="Email" value={receipt.applicantEmail} tabular={false} />
-              <InfoRow
-                label="Admission Unit"
-                value={`${receipt.programName} (Unit ${receipt.unitCode})`}
-                tabular={false}
-              />
-              <InfoRow label="Payment Method" value={receipt.method} tabular={false} />
-              <InfoRow
-                label="Paid Amount"
-                value={
-                  <span className="font-bold text-cou-text-main tabular-nums">
-                    {formatCurrencyBDT(receipt.amount)}
-                  </span>
-                }
-              />
-              <InfoRow label="Paid At" value={formatDateTime(receipt.paidAt)} />
-            </dl>
+              {/* 4. Applicant Details (2 Columns) */}
+              <div className="mb-5 grid grid-cols-1 gap-x-8 gap-y-1 sm:grid-cols-2 text-xs sm:text-sm">
+                <table className="w-full border-collapse">
+                  <tbody>
+                    <tr className="border-b border-dotted border-slate-500">
+                      <th scope="row" className="w-24 py-1.5 text-left font-semibold">
+                        Candidate
+                      </th>
+                      <td className="w-4 py-1.5 text-center font-semibold">:</td>
+                      <td className="py-1.5 font-bold">{receipt.applicantName}</td>
+                    </tr>
+                    <tr className="border-b border-dotted border-slate-500">
+                      <th scope="row" className="w-24 py-1.5 text-left font-semibold">
+                        Application No
+                      </th>
+                      <td className="w-4 py-1.5 text-center font-semibold">:</td>
+                      <td className="py-1.5 font-bold tabular-nums">{receipt.applicationNo}</td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <table className="w-full border-collapse">
+                  <tbody>
+                    <tr className="border-b border-dotted border-slate-500">
+                      <th scope="row" className="w-20 py-1.5 text-left font-semibold">
+                        Unit
+                      </th>
+                      <td className="w-4 py-1.5 text-center font-semibold">:</td>
+                      <td className="py-1.5 font-bold">
+                        Unit {receipt.unitCode} ({receipt.programName})
+                      </td>
+                    </tr>
+                    <tr className="border-b border-dotted border-slate-500">
+                      <th scope="row" className="w-20 py-1.5 text-left font-semibold">
+                        Mobile
+                      </th>
+                      <td className="w-4 py-1.5 text-center font-semibold">:</td>
+                      <td className="py-1.5 font-medium tabular-nums">{applicantPhone || '—'}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* 5. Payment Details Box + PAID Stamp */}
+              <section
+                aria-label="Payment Details"
+                className="relative mb-6 rounded-[3px] border border-[#bfd3c8] bg-[#f1f7f4] p-4 sm:p-5"
+              >
+                <h3 className="mb-3 border-b border-[#bfd3c8] pb-1.5 font-serif text-sm sm:text-base font-bold text-[#0b5d3b]">
+                  Payment Details
+                </h3>
+
+                <table className="mb-4 w-full border-collapse text-xs sm:text-sm">
+                  <tbody>
+                    <tr>
+                      <th scope="row" className="w-32 py-1 text-left font-semibold whitespace-nowrap">
+                        Transaction ID
+                      </th>
+                      <td className="w-4 py-1 text-center font-semibold">:</td>
+                      <td className="py-1 font-bold font-mono tabular-nums">
+                        {receipt.transactionId}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th scope="row" className="w-32 py-1 text-left font-semibold whitespace-nowrap">
+                        Payment Method
+                      </th>
+                      <td className="w-4 py-1 text-center font-semibold">:</td>
+                      <td className="py-1 font-medium">{receipt.method}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row" className="w-32 py-1 text-left font-semibold whitespace-nowrap">
+                        Date &amp; Time
+                      </th>
+                      <td className="w-4 py-1 text-center font-semibold">:</td>
+                      <td className="py-1 font-medium tabular-nums">
+                        {formatDateTime(receipt.paidAt)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th scope="row" className="w-32 py-1 text-left font-semibold whitespace-nowrap">
+                        Description
+                      </th>
+                      <td className="w-4 py-1 text-center font-semibold">:</td>
+                      <td className="py-1 font-medium">
+                        Application Fee - Unit {receipt.unitCode}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <div className="mb-3 w-full sm:w-[64%] space-y-1 text-xs sm:text-sm">
+                  <div className="flex items-baseline gap-2 py-0.5">
+                    <span className="whitespace-nowrap font-medium">Application Fee</span>
+                    <span className="flex-1 border-b border-dotted border-slate-500" aria-hidden="true" />
+                    <span className="whitespace-nowrap font-semibold tabular-nums">
+                      {formatAmountNumber(receipt.amount)}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline gap-2 py-0.5">
+                    <span className="whitespace-nowrap font-medium">Service Charge</span>
+                    <span className="flex-1 border-b border-dotted border-slate-500" aria-hidden="true" />
+                    <span className="whitespace-nowrap font-semibold tabular-nums">0.00</span>
+                  </div>
+                  <div className="mt-1.5 flex items-baseline gap-2 border-t border-[#14213d] pt-1.5 text-sm sm:text-[15px] font-bold text-[#0b5d3b]">
+                    <span className="whitespace-nowrap">Total Paid</span>
+                    <span className="flex-1 border-b border-dotted border-[#0b5d3b]" aria-hidden="true" />
+                    <span className="whitespace-nowrap tabular-nums">
+                      BDT {formatAmountNumber(receipt.amount)}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-xs italic font-medium text-[#14213d] sm:pr-32">
+                  In words: {amountToWordsBDT(receipt.amount)}
+                </p>
+
+                <div
+                  aria-label="Payment Status"
+                  className="mt-3 inline-block -rotate-6 select-none rounded-[3px] border-[2.5px] border-[#0b5d3b] px-4 py-1 font-serif text-base sm:text-lg font-bold uppercase tracking-[0.16em] text-[#0b5d3b] opacity-80 sm:mt-0 sm:absolute sm:right-5 sm:bottom-4"
+                >
+                  {receipt.status}
+                </div>
+              </section>
+
+              {/* 6. Footer Row */}
+              <div className="mt-6 flex flex-wrap items-end justify-between gap-6">
+                <div className="rounded-[3px] border border-[#14213d] bg-white px-3 py-2 text-[11px] leading-snug text-[#14213d]">
+                  <p className="font-bold uppercase tracking-wider text-[#0b5d3b]">
+                    Payment Verification
+                  </p>
+                  <p className="mt-0.5 font-mono tabular-nums">Receipt: {receipt.invoiceNo}</p>
+                  <p className="font-mono tabular-nums">TXN ID: {receipt.transactionId}</p>
+                </div>
+
+                <div className="w-48 sm:w-56 text-center">
+                  <div className="mb-1.5 border-t border-[#14213d]" />
+                  <div className="text-xs font-bold text-[#14213d]">Authorized Signature</div>
+                  <div className="mt-0.5 text-[11px] text-[#526075]">
+                    Admission Office, Comilla University
+                  </div>
+                </div>
+              </div>
+
+              {/* 7. Bottom Note */}
+              <p className="mt-5 border-t border-[#b8c4d4] pt-2.5 text-center text-[11px] italic text-[#526075]">
+                This is a computer-generated receipt. Keep it with your admit card. The application
+                fee is non-refundable.
+              </p>
+            </section>
           </div>
         ) : null}
       </Modal>

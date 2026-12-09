@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowRight, Printer, User as UserIcon } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowRight, Download, User as UserIcon } from 'lucide-react';
 import {
   Alert,
   Breadcrumb,
@@ -10,11 +10,11 @@ import {
   ErrorState,
   InfoRow,
   LoadingState,
-  PortalLogo,
   StatusBadge,
+  useToast,
 } from '../../components';
 import { isApiMode } from '../../config/dataSource';
-import type { AdmissionCycle, Application, Program } from '../../data/types';
+import type { AdmissionCycle, Application, Payment, Program } from '../../data/types';
 import {
   admitCardService,
   type ApplicantAdmitCardView,
@@ -23,8 +23,15 @@ import { applicantProfileService } from '../../services/applicantProfileService'
 import { applicationService } from '../../services/applicationService';
 import { authService } from '../../services/authService';
 import { cycleService } from '../../services/cycleService';
+import { documentService } from '../../services/documentService';
 import { paymentService } from '../../services/paymentService';
 import { programService } from '../../services/programService';
+import {
+  ADMIT_CARD_BENGALI_INSTRUCTIONS,
+  downloadAdmitCardPdf,
+} from '../../utils/admitCardPdf';
+
+const COU_LOGO_URL = '/assets/aistudio/cou-logo_1054cf99.png';
 
 function formatDateTime(iso?: string): string {
   if (!iso) return '—';
@@ -67,7 +74,7 @@ function getLockTarget(application: Application | null): {
         to: '/applicant/documents',
         label: 'Go to Documents',
         description:
-          'Your photo and signature must be verified before fee payment and Admit Card generation.',
+          'Your photo and signature must be verified before fee payment and Admit Card access.',
       };
     case 'DOCUMENTS_VERIFIED':
     case 'PAYMENT_PENDING':
@@ -76,7 +83,7 @@ function getLockTarget(application: Application | null): {
         to: '/applicant/payment',
         label: 'Complete Fee Payment',
         description:
-          'Your application fee payment must be confirmed before an Admit Card can be issued.',
+          'Your application fee payment must be completed before an Admit Card can be accessed.',
       };
     default:
       return {
@@ -87,15 +94,40 @@ function getLockTarget(application: Application | null): {
   }
 }
 
+function isApplicationPaid(app: Application | null, payments: Payment[]): boolean {
+  if (!app) return false;
+  if (payments.some((p) => p.applicationId === app.id && p.status === 'PAID')) {
+    return true;
+  }
+  return ['CONFIRMED', 'ADMIT_CARD_ISSUED', 'SEAT_ASSIGNED', 'RESULT_PUBLISHED'].includes(
+    app.status
+  );
+}
+
 export function ApplicantAdmitCardPage() {
+  const toast = useToast();
   const mountedRef = useRef(true);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedAppId = searchParams.get('applicationId') ?? undefined;
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [cycle, setCycle] = useState<AdmissionCycle | null>(null);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [programsById, setProgramsById] = useState<Record<string, Program>>({});
+  const [payments, setPayments] = useState<Payment[]>([]);
   const [application, setApplication] = useState<Application | null>(null);
   const [program, setProgram] = useState<Program | null>(null);
   const [cardView, setCardView] = useState<ApplicantAdmitCardView | null>(null);
+  const [extraMeta, setExtraMeta] = useState<{
+    motherName?: string;
+    quota?: string;
+    photoUrl?: string | null;
+    signatureUrl?: string | null;
+  }>({});
+  const [logoLoadError, setLogoLoadError] = useState(false);
+  const [pdfGenerating, setPdfGenerating] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -124,6 +156,7 @@ export function ApplicantAdmitCardPage() {
       const applicant = await applicantProfileService.getApplicantByUserId(currentUser.id);
       if (!mountedRef.current) return;
       if (!applicant) {
+        setApplications([]);
         setApplication(null);
         setProgram(null);
         setCardView(null);
@@ -131,33 +164,124 @@ export function ApplicantAdmitCardPage() {
         return;
       }
 
-      // Note: applicationService remains local until B4; in api mode, prefer server-returned
-      // cardView metadata (or paymentSummary when CONFIRMED and awaiting admit card issuance).
-      const [localApp, myCard] = await Promise.all([
+      const [localApps, paymentList, allCards] = await Promise.all([
         activeCycle
-          ? applicationService.getMyApplication(applicant.id, activeCycle.id)
-          : applicationService.getMyApplication(applicant.id),
-        admitCardService.getMyAdmitCard(applicant.id),
+          ? applicationService.getApplicationsByApplicant(applicant.id, activeCycle.id)
+          : applicationService.getApplicationsByApplicant(applicant.id),
+        paymentService.getMyPayments(applicant.id).catch(() => []),
+        admitCardService.getMyAdmitCards(applicant.id).catch(() => []),
       ]);
       if (!mountedRef.current) return;
 
-      if (myCard) {
-        setCardView(myCard);
-        setApplication(myCard.application);
-        setProgram(myCard.program as Program);
-        setCycle(myCard.cycle);
-        setLoading(false);
+      setApplications(localApps);
+      setPayments(paymentList);
+
+      const progEntries = await Promise.all(
+        Array.from(new Set(localApps.map((a) => a.programId))).map(async (pid) => {
+          const p = await programService.getProgramById(pid).catch(() => null);
+          return p ? ([pid, p] as const) : null;
+        })
+      );
+      if (!mountedRef.current) return;
+      const progMap: Record<string, Program> = {};
+      for (const entry of progEntries) {
+        if (entry) progMap[entry[0]] = entry[1];
+      }
+      setProgramsById(progMap);
+
+      const readyCard = allCards.find((c) => Boolean(c.isSeatPublished && c.seat && c.isPaid));
+      const issuedCard = allCards.find((c) => Boolean(c.admitCard && c.isPaid));
+      const matchedCard = requestedAppId
+        ? allCards.find((c) => c.application.id === requestedAppId) ?? null
+        : readyCard ?? issuedCard ?? allCards[0] ?? null;
+
+      let resolvedApp =
+        (requestedAppId
+          ? localApps.find((a) => a.id === requestedAppId)
+          : undefined) ??
+        matchedCard?.application ??
+        localApps.find(
+          (a) =>
+            a.status === 'SEAT_ASSIGNED' ||
+            a.status === 'ADMIT_CARD_ISSUED' ||
+            a.status === 'RESULT_PUBLISHED' ||
+            a.status === 'CONFIRMED'
+        ) ??
+        localApps[0] ??
+        null;
+
+      const hydrateCardMeta = async (view: ApplicantAdmitCardView) => {
+        let resolvedPhoto =
+          view.photoDataUrl || view.photoUrl || applicant.profilePhotoDataUrl || null;
+        let resolvedSignature = view.signatureDataUrl || null;
+
+        if (!resolvedPhoto || !resolvedSignature) {
+          try {
+            const checklist = await documentService.getDocumentChecklist(view.application.id);
+            const photoItem = checklist.find((item) => item.docType === 'PHOTO');
+            const sigItem = checklist.find((item) => item.docType === 'SIGNATURE');
+            if (!resolvedPhoto) {
+              resolvedPhoto =
+                photoItem?.previewDataUrl ?? photoItem?.document?.previewDataUrl ?? null;
+            }
+            if (!resolvedSignature) {
+              resolvedSignature =
+                sigItem?.previewDataUrl ?? sigItem?.document?.previewDataUrl ?? null;
+            }
+          } catch {
+            // Keep available preview URLs
+          }
+        }
+
+        if (!mountedRef.current) return;
+        setExtraMeta({
+          motherName:
+            view.motherName ||
+            view.application.formSnapshot?.motherName ||
+            applicant.motherName ||
+            '—',
+          quota:
+            view.quota ||
+            view.application.formSnapshot?.quota ||
+            applicant.quota ||
+            'General',
+          photoUrl: resolvedPhoto,
+          signatureUrl: resolvedSignature,
+        });
+      };
+
+      if (matchedCard && (!resolvedApp || matchedCard.application.id === resolvedApp.id)) {
+        setCardView(matchedCard);
+        setApplication(matchedCard.application);
+        setProgram(matchedCard.program as Program);
+        setCycle(matchedCard.cycle);
+        await hydrateCardMeta(matchedCard);
+        if (mountedRef.current) setLoading(false);
+        return;
+      }
+
+      const singleCard = resolvedApp
+        ? await admitCardService.getMyAdmitCard(applicant.id, resolvedApp.id).catch(() => null)
+        : await admitCardService.getMyAdmitCard(applicant.id).catch(() => null);
+      if (!mountedRef.current) return;
+
+      if (singleCard && (!resolvedApp || singleCard.application.id === resolvedApp.id)) {
+        setCardView(singleCard);
+        setApplication(singleCard.application);
+        setProgram(singleCard.program as Program);
+        setCycle(singleCard.cycle);
+        await hydrateCardMeta(singleCard);
+        if (mountedRef.current) setLoading(false);
         return;
       }
 
       setCardView(null);
-      let resolvedApp = localApp;
+      setExtraMeta({});
       let resolvedProgram: Program | null = null;
 
       if (isApiMode() && !resolvedApp) {
         try {
-          const payments = await paymentService.getMyPayments(applicant.id);
-          const latestPayment = payments[0];
+          const latestPayment = paymentList[0];
           if (latestPayment) {
             const summary = await paymentService.getPaymentSummary(latestPayment.applicationId);
             if (!mountedRef.current) return;
@@ -174,8 +298,10 @@ export function ApplicantAdmitCardPage() {
       if (resolvedProgram) {
         setProgram(resolvedProgram);
       } else if (resolvedApp) {
-        const prog = await programService.getProgramById(resolvedApp.programId);
-        if (mountedRef.current) setProgram(prog);
+        setProgram(
+          progMap[resolvedApp.programId] ??
+            (await programService.getProgramById(resolvedApp.programId).catch(() => null))
+        );
       } else {
         setProgram(null);
       }
@@ -186,21 +312,73 @@ export function ApplicantAdmitCardPage() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [requestedAppId]);
 
   useEffect(() => {
     void loadAdmitCard();
   }, [loadAdmitCard]);
 
-  const handlePrint = () => {
-    document.body.classList.add('aams-printing-admit-card');
-    const cleanup = () => {
-      document.body.classList.remove('aams-printing-admit-card');
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    window.print();
-    window.setTimeout(cleanup, 800);
+  const handlePrint = async () => {
+    if (!cardView || pdfGenerating) return;
+
+    const inIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
+    if (!inIframe) {
+      document.body.classList.add('aams-printing-admit-card');
+      const cleanup = () => {
+        document.body.classList.remove('aams-printing-admit-card');
+        window.removeEventListener('afterprint', cleanup);
+      };
+      window.addEventListener('afterprint', cleanup);
+      window.print();
+      window.setTimeout(cleanup, 60000);
+      return;
+    }
+
+    setPdfGenerating(true);
+    try {
+      const seat = cardView.isSeatPublished ? cardView.seat : null;
+      const examHall = seat
+        ? `${seat.centerName} · ${seat.buildingName}, Room ${seat.roomNumber}, Seat ${seat.seatNumber}`
+        : 'To be announced (Seat plan not published yet)';
+      await downloadAdmitCardPdf({
+        cycleName: cardView.cycle.name,
+        unitCode: cardView.program.unitCode,
+        programName: cardView.program.name,
+        rollNumber: cardView.admitCard.rollNumber,
+        applicationNo: cardView.application.applicationNo,
+        applicantName: cardView.applicantName,
+        fatherName: cardView.fatherName,
+        motherName: extraMeta.motherName || '—',
+        quota: extraMeta.quota || 'General',
+        dateTime: `${cardView.admitCard.examDate}, ${cardView.admitCard.examTime}`,
+        examHall,
+        seatNumber: seat?.seatNumber ?? null,
+        logoUrl: COU_LOGO_URL,
+        photoUrl: extraMeta.photoUrl ?? cardView.photoDataUrl ?? cardView.photoUrl ?? null,
+        signatureUrl: extraMeta.signatureUrl ?? cardView.signatureDataUrl ?? null,
+        fallbackInstructions: cardView.instructions,
+      });
+      if (mountedRef.current) {
+        toast.success('Admit card PDF downloaded.');
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        toast.error(
+          err instanceof Error ? err.message : 'Unable to generate admit card PDF.'
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setPdfGenerating(false);
+      }
+    }
   };
 
   if (loading) {
@@ -211,14 +389,39 @@ export function ApplicantAdmitCardPage() {
     return <ErrorState message={error} onRetry={() => void loadAdmitCard()} />;
   }
 
-  const confirmedOrLater = Boolean(
-    application &&
-      ['CONFIRMED', 'ADMIT_CARD_ISSUED', 'SEAT_ASSIGNED', 'RESULT_PUBLISHED'].includes(
-        application.status
-      )
-  );
+  const unitSwitcher =
+    applications.length > 1 ? (
+      <div
+        role="group"
+        aria-label="Select application unit"
+        className="flex flex-wrap items-center gap-2 aams-no-print"
+      >
+        <span className="text-xs font-semibold text-cou-text-muted">Unit Application:</span>
+        {applications.map((app) => {
+          const p = programsById[app.programId];
+          const active = application?.id === app.id;
+          return (
+            <button
+              key={app.id}
+              type="button"
+              onClick={() => setSearchParams({ applicationId: app.id })}
+              className={`min-h-[34px] rounded-[4px] border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                active
+                  ? 'border-cou-blue bg-cou-blue text-white'
+                  : 'border-cou-border bg-white text-cou-text-main hover:border-cou-blue hover:text-cou-blue'
+              }`}
+            >
+              {p ? `Unit ${p.unitCode}` : app.applicationNo}
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
 
-  if (!application || !confirmedOrLater) {
+  const paid = isApplicationPaid(application, payments) || Boolean(cardView?.isPaid);
+  const seatPublished = Boolean(cardView?.seat && cardView?.isSeatPublished);
+
+  if (!application || !paid) {
     const lock = getLockTarget(application);
     return (
       <div className="mx-auto max-w-[1040px] space-y-6">
@@ -233,6 +436,8 @@ export function ApplicantAdmitCardPage() {
             Admit Card
           </h1>
         </header>
+
+        {unitSwitcher}
 
         <Card banner="Admit Card Locked">
           <EmptyState
@@ -253,6 +458,7 @@ export function ApplicantAdmitCardPage() {
     );
   }
 
+  // Show Admit Card once Admin generates it (or seat plan is published for a paid application)
   if (!cardView) {
     return (
       <div className="mx-auto max-w-[1040px] space-y-6">
@@ -272,10 +478,12 @@ export function ApplicantAdmitCardPage() {
           </p>
         </header>
 
+        {unitSwitcher}
+
         <Alert
           variant="info"
-          title="Admit Card Pending Issuance"
-          message="Admit card will be available after the admission office issues it"
+          title="Admit Card Not Available Yet"
+          message="Your Admit Card will be available once it is generated by the admission office or your exam seat plan is published."
         />
 
         <Card banner="Confirmed Application Summary">
@@ -291,8 +499,13 @@ export function ApplicantAdmitCardPage() {
               value={cycle?.name ?? application.cycleId}
             />
             <InfoRow
-              label="Application Status"
-              value={<StatusBadge status={application.status} />}
+              label="Payment Status"
+              value={<StatusBadge status="PAID" />}
+              tabular={false}
+            />
+            <InfoRow
+              label="Seat Plan Status"
+              value={<StatusBadge status="NOT_ALLOCATED" />}
               tabular={false}
             />
             {program && (
@@ -307,21 +520,13 @@ export function ApplicantAdmitCardPage() {
     );
   }
 
-  const printSheetParams = new URLSearchParams({
-    cycle: cardView.cycle.name,
-    unit: cardView.program.unitCode,
-    roll: cardView.admitCard.rollNumber,
-    name: cardView.applicantName,
-    father: cardView.fatherName,
-    dateTime: `${cardView.admitCard.examDate}, ${cardView.admitCard.examTime}`,
-    examHall: cardView.seat
-      ? `Room ${cardView.seat.roomNumber}, ${cardView.seat.buildingName}`
-      : 'To be announced',
-  });
-  if (cardView.photoUrl) {
-    printSheetParams.set('photoUrl', cardView.photoUrl);
-  }
-  const printSheetHref = `/admit-card.html?${printSheetParams.toString()}`;
+  const publishedSeat = seatPublished ? cardView.seat : null;
+  const resolvedPhotoUrl =
+    extraMeta.photoUrl ?? cardView.photoDataUrl ?? cardView.photoUrl ?? null;
+  const resolvedSignatureUrl =
+    extraMeta.signatureUrl ?? cardView.signatureDataUrl ?? null;
+  const resolvedMotherName = extraMeta.motherName || cardView.motherName || '—';
+  const resolvedQuota = extraMeta.quota || cardView.quota || 'General';
 
   return (
     <div className="mx-auto max-w-[920px] space-y-6 pb-20 md:pb-0">
@@ -337,167 +542,241 @@ export function ApplicantAdmitCardPage() {
             Admit Card
           </h1>
           <p className="text-sm text-cou-text-muted">
-            Print or save your Admit Card as a PDF and bring it to the examination hall.
+            Download or print your Admit Card as a PDF and bring it to the examination hall.
           </p>
         </div>
 
         <div className="hidden md:flex items-center gap-3">
-          <a
-            href={printSheetHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-[4px] border border-cou-border bg-white px-4 py-2 text-sm font-semibold text-cou-text-main hover:bg-cou-bg-muted"
+          <Button
+            type="button"
+            variant="primary-blue"
+            loading={pdfGenerating}
+            disabled={pdfGenerating}
+            onClick={() => void handlePrint()}
           >
-            <Printer className="h-4 w-4 text-cou-blue" aria-hidden="true" />
-            <span>A4 Print Sheet</span>
-          </a>
-          <Button type="button" variant="primary-blue" onClick={handlePrint}>
-            <Printer className="h-4 w-4" aria-hidden="true" />
-            <span>Print / Download PDF</span>
+            {!pdfGenerating && <Download className="h-4 w-4" aria-hidden="true" />}
+            <span>{pdfGenerating ? 'Preparing PDF...' : 'Print / Download PDF'}</span>
           </Button>
         </div>
       </header>
 
-      {/* Printable Admit Card Preview */}
-      <article
-        aria-label="Admission Test Admit Card"
-        className="aams-print-admit-card-root rounded-[4px] border border-cou-border bg-white p-4 sm:p-6 space-y-5"
-      >
-        {/* Header */}
-        <div className="flex flex-col gap-4 border-b-2 border-cou-blue pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <PortalLogo className="h-11 w-11 shrink-0" />
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-cou-blue">
-                {cardView.portalTitle}
-              </p>
-              <h2 className="text-lg font-bold tracking-tight text-cou-text-main">
-                ADMISSION TEST ADMIT CARD
-              </h2>
-              <p className="text-xs text-cou-text-muted tabular-nums">
-                {cardView.labels.cycle}: {cardView.cycle.name}
-              </p>
-            </div>
-          </div>
+      {unitSwitcher}
 
-          <div className="rounded-[4px] border border-cou-blue bg-cou-blue-light/50 px-4 py-2.5 text-left sm:text-right">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-cou-blue-dark">
-              {cardView.labels.rollNumber}
-            </p>
-            <p className="text-2xl font-extrabold tracking-wider text-cou-text-main tabular-nums">
-              {cardView.admitCard.rollNumber}
-            </p>
-          </div>
+      {!publishedSeat && (
+        <div className="aams-no-print">
+          <Alert
+            variant="info"
+            title="Seat Assignment Pending"
+            message="Your Admit Card is ready to view and download. Your exam hall, room, and seat number will appear automatically once the admission office publishes the seat plan."
+          />
         </div>
+      )}
 
-        {/* Applicant details + Photo */}
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-12 sm:items-start">
-          <div className="sm:col-span-8">
-            <dl className="divide-y divide-cou-border rounded-[4px] border border-cou-border px-3.5">
-              <InfoRow
-                label={cardView.labels.applicantName}
-                value={cardView.applicantName}
-                tabular={false}
-              />
-              <InfoRow
-                label={cardView.labels.fatherName}
-                value={cardView.fatherName}
-                tabular={false}
-              />
-              <InfoRow
-                label={cardView.labels.applicationNo}
-                value={cardView.application.applicationNo}
-              />
-              <InfoRow
-                label={cardView.labels.unit}
-                value={`${cardView.program.name} (Unit ${cardView.program.unitCode})`}
-                tabular={false}
-              />
-              <InfoRow
-                label={cardView.labels.examDate}
-                value={cardView.admitCard.examDate}
-              />
-              <InfoRow
-                label={cardView.labels.examTime}
-                value={cardView.admitCard.examTime}
-              />
-              <InfoRow
-                label={cardView.labels.issuedAt}
-                value={formatDateTime(cardView.admitCard.issuedAt)}
-              />
-            </dl>
-          </div>
-
-          <div className="sm:col-span-4 flex flex-col items-center justify-center rounded-[4px] border border-cou-border bg-cou-bg-page p-3">
-            {cardView.photoDataUrl ? (
+      {/* Official Comilla University A4 Admit Card Theme */}
+      <article
+        aria-label="Comilla University Admit Card"
+        className="aams-print-admit-card-root border-2 border-[#14213d] bg-white p-4 sm:p-7 text-[#14213d]"
+      >
+        {/* 1. Header Row: CoU Logo + Title + Applicant Photo */}
+        <div className="grid grid-cols-[64px_1fr_68px] sm:grid-cols-[96px_1fr_92px] items-center gap-3 sm:gap-4 border-b-[1.5px] border-[#0b5d3b] pb-3.5">
+          <div className="flex h-16 w-16 sm:h-[88px] sm:w-[88px] items-center justify-center">
+            {!logoLoadError ? (
               <img
-                src={cardView.photoDataUrl}
-                alt={`${cardView.applicantName} passport photograph`}
-                className="h-40 w-32 rounded-[4px] border border-cou-border bg-white object-cover"
+                src={COU_LOGO_URL}
+                alt="Comilla University logo"
+                onError={() => setLogoLoadError(true)}
+                className="h-full w-full object-contain"
               />
             ) : (
-              <div className="flex h-40 w-32 flex-col items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-cou-border bg-white text-center text-xs text-cou-text-muted">
-                <UserIcon className="h-8 w-8 opacity-50" aria-hidden="true" />
-                <span>Verified Photo</span>
+              <svg
+                viewBox="0 0 100 100"
+                role="img"
+                aria-label="Comilla University circular emblem"
+                className="h-full w-full"
+              >
+                <circle cx="50" cy="50" r="46" fill="#0b5d3b" />
+                <circle
+                  cx="50"
+                  cy="50"
+                  r="40"
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth="2"
+                />
+                <text
+                  x="50"
+                  y="57"
+                  textAnchor="middle"
+                  fill="#ffffff"
+                  fontFamily="Georgia, 'Times New Roman', serif"
+                  fontSize="26"
+                  fontWeight="700"
+                >
+                  CoU
+                </text>
+              </svg>
+            )}
+          </div>
+
+          <div className="text-center">
+            <h2 className="font-serif text-lg sm:text-[26px] font-bold leading-tight text-[#0b5d3b]">
+              Comilla University
+            </h2>
+            <p className="mt-1 font-serif text-xs sm:text-sm font-semibold text-[#14213d]">
+              Undergraduate Admission Test {cardView.cycle.name}
+            </p>
+          </div>
+
+          <div className="flex h-20 w-16 sm:h-[112px] sm:w-[92px] shrink-0 items-center justify-center overflow-hidden border-[1.5px] border-[#14213d] bg-[#f8fafc] justify-self-end">
+            {resolvedPhotoUrl ? (
+              <img
+                src={resolvedPhotoUrl}
+                alt={`${cardView.applicantName} passport photograph`}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-1 p-1 text-center text-slate-400">
+                <UserIcon className="h-6 w-6" aria-hidden="true" />
+                <span className="text-[9px] font-medium leading-tight">Applicant Photo</span>
               </div>
             )}
-            <p className="mt-2 text-[11px] font-medium text-cou-text-muted">
-              Applicant Photograph
-            </p>
           </div>
         </div>
 
-        {/* Exam Center & Seat Section (strictly only when published) */}
-        <div className="rounded-[4px] border border-cou-border bg-cou-bg-page/60 p-4 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-cou-text-main">
-              {cardView.labels.examCenter} &amp; Seat Assignment
-            </h3>
-            <StatusBadge status={cardView.seat ? 'PUBLISHED' : 'NOT_ALLOCATED'} />
-          </div>
-
-          {cardView.seat ? (
-            <dl className="divide-y divide-cou-border rounded-[4px] border border-cou-border bg-white px-3.5">
-              <InfoRow
-                label={cardView.labels.examCenter}
-                value={`${cardView.seat.centerName} (${cardView.seat.centerCode})`}
-                tabular={false}
-              />
-              <InfoRow
-                label="Center Address"
-                value={cardView.seat.centerAddress}
-                tabular={false}
-              />
-              <InfoRow
-                label={cardView.labels.seatDetails}
-                value={`${cardView.seat.buildingName} · Room ${cardView.seat.roomNumber} (${cardView.seat.floor}) · Seat ${cardView.seat.seatNumber}`}
-              />
-            </dl>
-          ) : (
-            <p className="text-xs text-cou-text-muted">
-              Seat will be published later
-            </p>
-          )}
-        </div>
-
-        {/* Exam Instructions */}
-        <div className="space-y-2 border-t border-cou-border pt-4">
-          <h3 className="text-sm font-bold text-cou-text-main">
-            {cardView.labels.instructionsTitle}
-          </h3>
-          <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-cou-text-muted">
-            {cardView.instructions.map((instruction, index) => (
-              <li key={index}>{instruction}</li>
-            ))}
-          </ol>
-        </div>
-
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-cou-border pt-3 text-[11px] text-cou-text-muted">
-          <span>{cardView.prototypeNote}</span>
-          <span className="tabular-nums">
-            Roll: {cardView.admitCard.rollNumber} · App: {cardView.application.applicationNo}
+        {/* 2. Center Title Badge */}
+        <div className="my-3.5 text-center">
+          <span className="inline-block rounded-full border-[1.5px] border-[#0b5d3b] bg-white px-7 py-1 font-serif text-xs sm:text-sm font-bold tracking-wider text-[#0b5d3b]">
+            Admit Card
           </span>
-        </footer>
+        </div>
+
+        {/* 3. Meta Row */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-y border-[#b8c4d4] px-2 py-2 text-xs sm:text-sm font-semibold text-[#14213d]">
+          <span>
+            Unit :{' '}
+            <strong className="font-bold text-[#0b5d3b]">
+              {cardView.program.unitCode} ({cardView.program.name})
+            </strong>
+          </span>
+          <span>
+            Roll :{' '}
+            <strong className="font-bold text-[#0b5d3b] tabular-nums">
+              {cardView.admitCard.rollNumber}
+            </strong>
+          </span>
+        </div>
+
+        {/* 4. Info Section: Details Table + Verification Box */}
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-[1fr_160px] md:items-start">
+          <table
+            aria-label="Applicant and Examination Details"
+            className="w-full border-collapse text-xs sm:text-sm leading-relaxed"
+          >
+            <tbody>
+              <tr className="border-b border-dotted border-slate-500">
+                <th scope="row" className="w-24 sm:w-28 py-2 text-left font-semibold whitespace-nowrap">
+                  Candidate
+                </th>
+                <td className="w-4 py-2 text-center font-semibold">:</td>
+                <td className="py-2 font-bold">{cardView.applicantName}</td>
+              </tr>
+              <tr className="border-b border-dotted border-slate-500">
+                <th scope="row" className="w-24 sm:w-28 py-2 text-left font-semibold whitespace-nowrap">
+                  Father
+                </th>
+                <td className="w-4 py-2 text-center font-semibold">:</td>
+                <td className="py-2 font-medium">{cardView.fatherName}</td>
+              </tr>
+              <tr className="border-b border-dotted border-slate-500">
+                <th scope="row" className="w-24 sm:w-28 py-2 text-left font-semibold whitespace-nowrap">
+                  Mother
+                </th>
+                <td className="w-4 py-2 text-center font-semibold">:</td>
+                <td className="py-2 font-medium">{resolvedMotherName}</td>
+              </tr>
+              <tr className="border-b border-dotted border-slate-500">
+                <th scope="row" className="w-24 sm:w-28 py-2 text-left font-semibold whitespace-nowrap">
+                  Quota
+                </th>
+                <td className="w-4 py-2 text-center font-semibold">:</td>
+                <td className="py-2 font-medium">{resolvedQuota}</td>
+              </tr>
+              <tr className="border-b border-dotted border-slate-500">
+                <th scope="row" className="w-24 sm:w-28 py-2 text-left font-semibold whitespace-nowrap">
+                  Date &amp; Time
+                </th>
+                <td className="w-4 py-2 text-center font-semibold">:</td>
+                <td className="py-2 font-medium tabular-nums">
+                  {cardView.admitCard.examDate}, {cardView.admitCard.examTime}
+                </td>
+              </tr>
+              <tr className="border-b border-dotted border-slate-500">
+                <th scope="row" className="w-24 sm:w-28 py-2 text-left font-semibold whitespace-nowrap">
+                  Exam Hall
+                </th>
+                <td className="w-4 py-2 text-center font-semibold">:</td>
+                <td className="py-2 font-medium">
+                  {publishedSeat
+                    ? `${publishedSeat.centerName} · ${publishedSeat.buildingName}, Room ${publishedSeat.roomNumber}, Seat ${publishedSeat.seatNumber}`
+                    : 'To be announced (Seat plan not published yet)'}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div className="flex flex-col items-center text-center">
+            <div className="flex h-[144px] w-[144px] flex-col items-center justify-center gap-1 border border-[#14213d] bg-white p-2.5 text-[11px] leading-snug">
+              <p className="w-full border-b border-[#b8c4d4] pb-1 text-[10px] font-bold uppercase tracking-wider text-[#0b5d3b]">
+                Admit Verification
+              </p>
+              <p className="mt-1 font-mono font-bold text-[#14213d] tabular-nums">
+                Roll: {cardView.admitCard.rollNumber}
+              </p>
+              <p className="font-mono text-[10px] text-[#14213d] tabular-nums">
+                {cardView.application.applicationNo}
+              </p>
+              <p className="text-[10px] font-medium text-[#14213d]">
+                Unit: {cardView.program.unitCode}
+              </p>
+              <p className="font-bold text-[#0b5d3b] tabular-nums">
+                {publishedSeat ? `Seat: ${publishedSeat.seatNumber}` : 'Seat: TBA'}
+              </p>
+            </div>
+            <p className="mt-1.5 text-[11px] font-semibold text-[#14213d]">
+              Applicant &amp; Seat Info
+            </p>
+          </div>
+        </div>
+
+        {/* 5. Applicant Signature */}
+        <div className="mt-8 mb-4 flex justify-end">
+          <div className="w-48 text-center">
+            {resolvedSignatureUrl && (
+              <img
+                src={resolvedSignatureUrl}
+                alt="Applicant signature"
+                className="mx-auto mb-1.5 h-[20px] w-[100px] object-contain"
+              />
+            )}
+            <div className="mb-1 border-t border-[#14213d]" />
+            <div className="text-xs font-semibold text-[#14213d]">Applicant Signature</div>
+          </div>
+        </div>
+
+        {/* 6. Instructions Block */}
+        <section
+          aria-label="নির্দেশাবলী"
+          className="border-t-[1.5px] border-[#14213d] pt-3.5"
+        >
+          <h3 className="mb-2.5 font-serif text-sm sm:text-base font-bold text-[#0b5d3b]">
+            নির্দেশাবলী
+          </h3>
+          <div className="space-y-1.5 text-justify text-xs leading-relaxed text-[#14213d]">
+            {ADMIT_CARD_BENGALI_INSTRUCTIONS.map((line, index) => (
+              <p key={index}>{line}</p>
+            ))}
+          </div>
+        </section>
       </article>
 
       {/* Sticky mobile bottom action bar (<768px) */}
@@ -505,11 +784,13 @@ export function ApplicantAdmitCardPage() {
         <Button
           type="button"
           variant="primary-blue"
-          onClick={handlePrint}
+          loading={pdfGenerating}
+          disabled={pdfGenerating}
+          onClick={() => void handlePrint()}
           className="min-h-[44px] w-full"
         >
-          <Printer className="h-4 w-4" aria-hidden="true" />
-          <span>Print / Download PDF</span>
+          {!pdfGenerating && <Download className="h-4 w-4" aria-hidden="true" />}
+          <span>{pdfGenerating ? 'Preparing PDF...' : 'Print / Download PDF'}</span>
         </Button>
       </div>
     </div>

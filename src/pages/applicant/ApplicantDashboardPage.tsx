@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Bell,
@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Eye,
   GraduationCap,
+  IdCard,
   Megaphone,
 } from 'lucide-react';
 import { isApiMode } from '../../config/dataSource';
@@ -96,6 +97,7 @@ export function extractAcademicOverview(
 
 export function ApplicantDashboardPage() {
   const mountedRef = useRef(true);
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -104,6 +106,10 @@ export function ApplicantDashboardPage() {
   const [cycle, setCycle] = useState<AdmissionCycle | null>(null);
   const [academicRecord, setAcademicRecord] = useState<AcademicRecord | null>(null);
   const [verification, setVerification] = useState<ApplicantVerificationRecord | null>(null);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [programsById, setProgramsById] = useState<Record<string, Program>>({});
+  const [seatViewsByAppId, setSeatViewsByAppId] = useState<Record<string, ApplicantSeatView>>({});
+  const [admitCardsByAppId, setAdmitCardsByAppId] = useState<Record<string, ApplicantAdmitCardView>>({});
   const [application, setApplication] = useState<Application | null>(null);
   const [program, setProgram] = useState<Program | null>(null);
   const [checklist, setChecklist] = useState<DocumentChecklistItem[]>([]);
@@ -151,38 +157,77 @@ export function ApplicantDashboardPage() {
       setNotices(publicNotices);
 
       if (applicantProfile) {
-        const [record, serverVerification, app, paymentList, admitCard, seat, result] =
-          await Promise.all([
-            academicRecordService.getMyAcademicRecord(applicantProfile.id),
-            isApiMode()
-              ? academicDatasetClientService.getMyVerification().catch(() => null)
-              : Promise.resolve(null),
-            activeCycle
-              ? applicationService.getMyApplication(applicantProfile.id, activeCycle.id)
-              : applicationService.getMyApplication(applicantProfile.id),
-            paymentService.getMyPayments(applicantProfile.id).catch(() => []),
-            admitCardService.getMyAdmitCard(applicantProfile.id).catch(() => null),
-            seatPlanService.getMySeat(applicantProfile.id).catch(() => null),
-            resultService.getMyResult(applicantProfile.id).catch(() => null),
-          ]);
+        const [
+          record,
+          serverVerification,
+          apps,
+          paymentList,
+          admitCard,
+          admitCardsList,
+          seat,
+          seatViews,
+          result,
+        ] = await Promise.all([
+          academicRecordService.getMyAcademicRecord(applicantProfile.id),
+          isApiMode()
+            ? academicDatasetClientService.getMyVerification().catch(() => null)
+            : Promise.resolve(null),
+          applicationService.getApplicationsByApplicant(
+            applicantProfile.id,
+            activeCycle?.id
+          ),
+          paymentService.getMyPayments(applicantProfile.id).catch(() => []),
+          admitCardService.getMyAdmitCard(applicantProfile.id).catch(() => null),
+          admitCardService.getMyAdmitCards(applicantProfile.id).catch(() => []),
+          seatPlanService.getMySeat(applicantProfile.id).catch(() => null),
+          seatPlanService.getMySeats(applicantProfile.id).catch(() => []),
+          resultService.getMyResult(applicantProfile.id).catch(() => null),
+        ]);
+        const app = apps[0] ?? null;
         if (!mountedRef.current) return;
         setAcademicRecord(record);
         setVerification(serverVerification);
+        setApplications(apps);
         setApplication(app);
         setPayments(paymentList);
         setAdmitCardView(admitCard);
         setSeatView(seat);
         setResultView(result);
 
+        const admitCardMap: Record<string, ApplicantAdmitCardView> = {};
+        for (const cv of admitCardsList) {
+          admitCardMap[cv.application.id] = cv;
+        }
+        setAdmitCardsByAppId(admitCardMap);
+
+        const seatMap: Record<string, ApplicantSeatView> = {};
+        for (const sv of seatViews) {
+          if (sv.application) {
+            seatMap[sv.application.id] = sv;
+          }
+        }
+        setSeatViewsByAppId(seatMap);
+
+        const progEntries = await Promise.all(
+          Array.from(new Set(apps.map((a) => a.programId))).map(async (pid) => {
+            const p = await programService.getProgramById(pid).catch(() => null);
+            return p ? ([pid, p] as const) : null;
+          })
+        );
+        if (!mountedRef.current) return;
+        const progMap: Record<string, Program> = {};
+        for (const entry of progEntries) {
+          if (entry) progMap[entry[0]] = entry[1];
+        }
+        setProgramsById(progMap);
+
         if (app) {
-          const [prog, docs] = await Promise.all([
-            programService.getProgramById(app.programId).catch(() => null),
+          const docs =
             app.status !== 'DRAFT'
-              ? documentService.getDocumentChecklist(app.id).catch(() => [])
-              : Promise.resolve([]),
-          ]);
+              ? await documentService.getDocumentChecklist(app.id).catch(() => [])
+              : [];
           if (mountedRef.current) {
-            setProgram(prog);
+            setProgram(progMap[app.programId] ?? null);
             setChecklist(docs);
           }
         } else {
@@ -202,7 +247,21 @@ export function ApplicantDashboardPage() {
 
   useEffect(() => {
     void loadDashboard();
-  }, [loadDashboard]);
+    const handleNotifUpdated = () => {
+      if (user) {
+        void notificationService
+          .getNotificationsByUser(user.id)
+          .then((list) => {
+            if (mountedRef.current) setNotifications(list);
+          })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('aams-notifications-updated', handleNotifUpdated);
+    return () => {
+      window.removeEventListener('aams-notifications-updated', handleNotifUpdated);
+    };
+  }, [loadDashboard, user?.id]);
 
   const milestones = useMemo(
     () =>
@@ -261,9 +320,24 @@ export function ApplicantDashboardPage() {
     };
   }, [noticePdfUrls]);
 
-  const handleMarkNotificationRead = async (id: string) => {
-    await notificationService.markAsRead(id);
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+  const handleOpenNotification = async (item: Notification) => {
+    if (!item.isRead) {
+      await notificationService.markAsRead(item.id);
+      setNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n)));
+    }
+    const target =
+      item.link ??
+      (item.type === 'seat_plan_published' ||
+      item.type === 'admit_card_issued' ||
+      item.title === 'Your exam seat is published' ||
+      item.title === 'Admit card is ready'
+        ? item.applicationId
+          ? `/applicant/admit-card?applicationId=${encodeURIComponent(item.applicationId)}`
+          : '/applicant/admit-card'
+        : null);
+    if (target) {
+      navigate(target);
+    }
   };
 
   if (loading) {
@@ -429,6 +503,76 @@ export function ApplicantDashboardPage() {
         </div>
       </section>
 
+      {/* Per-unit Applications & Admit Card availability */}
+      {applications.length > 0 && (
+        <Card title="My Unit Applications & Admit Cards">
+          <ul className="divide-y divide-cou-border">
+            {applications.map((app) => {
+              const appProgram = programsById[app.programId];
+              const appSeatView = seatViewsByAppId[app.id];
+              const appAdmitCard = admitCardsByAppId[app.id];
+              const isPaid =
+                payments.some((p) => p.applicationId === app.id && p.status === 'PAID') ||
+                ['CONFIRMED', 'ADMIT_CARD_ISSUED', 'SEAT_ASSIGNED', 'RESULT_PUBLISHED'].includes(
+                  app.status
+                );
+              const canOpenAdmitCard =
+                isPaid &&
+                (Boolean(appAdmitCard) ||
+                  (appSeatView?.state === 'PUBLISHED' && Boolean(appSeatView.seat)));
+
+              return (
+                <li
+                  key={app.id}
+                  className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-cou-text-main">
+                        {appProgram
+                          ? `${appProgram.name} (Unit ${appProgram.unitCode})`
+                          : app.programId}
+                      </span>
+                      <StatusBadge status={app.status} />
+                    </div>
+                    <p className="text-xs text-cou-text-muted tabular-nums">
+                      Application No: {app.applicationNo}
+                      {' · '}
+                      Payment: {isPaid ? 'Paid' : 'Unpaid'}
+                      {' · '}
+                      Seat Plan:{' '}
+                      {appSeatView?.state === 'PUBLISHED'
+                        ? `Published (Room ${appSeatView.seat?.roomNumber}, Seat ${appSeatView.seat?.seatNumber})`
+                        : 'Pending publication'}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {canOpenAdmitCard ? (
+                      <Link
+                        to={`/applicant/admit-card?applicationId=${encodeURIComponent(app.id)}`}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[4px] bg-cou-blue px-3 py-1.5 text-xs font-semibold text-white hover:bg-cou-blue-dark whitespace-nowrap"
+                      >
+                        <IdCard className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Admit Card</span>
+                      </Link>
+                    ) : (
+                      <Link
+                        to={`/applicant/status?applicationId=${encodeURIComponent(app.id)}`}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[4px] border border-cou-border bg-white px-3 py-1.5 text-xs font-semibold text-cou-text-main hover:bg-cou-bg-page whitespace-nowrap"
+                      >
+                        <span>View Status</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+
       {/* 3. Academic Info & 4. Short Notices */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
         {/* Academic Information (SSC & HSC Roll, Board, GPA) */}
@@ -565,38 +709,51 @@ export function ApplicantDashboardPage() {
             description="Updates on your application submission, document checks, and results will appear here."
           />
         ) : (
-          <ul className="divide-y divide-cou-border">
-            {notifications.slice(0, 5).map((item) => (
-              <li key={item.id} className="py-2.5 first:pt-0 last:pb-0">
-                <button
-                  type="button"
-                  onClick={() => void handleMarkNotificationRead(item.id)}
-                  className={`flex w-full items-start justify-between gap-3 rounded-[4px] p-2.5 text-left transition-colors cursor-pointer ${
-                    item.isRead ? 'bg-white hover:bg-cou-bg-page' : 'bg-cou-blue-light/40'
-                  }`}
-                >
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    <Bell
-                      className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                        item.isRead ? 'text-cou-text-muted' : 'text-cou-blue'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-cou-text-main">{item.title}</p>
-                      <p className="mt-0.5 text-xs text-cou-text-muted">{item.message}</p>
-                    </div>
-                  </div>
-                  <time
-                    dateTime={item.createdAt}
-                    className="shrink-0 text-[11px] text-cou-text-muted tabular-nums"
+          <div className="space-y-3">
+            <ul className="divide-y divide-cou-border">
+              {notifications.slice(0, 5).map((item) => (
+                <li key={item.id} className="py-2.5 first:pt-0 last:pb-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenNotification(item)}
+                    className={`flex w-full items-start justify-between gap-3 rounded-[4px] p-2.5 text-left transition-colors cursor-pointer ${
+                      item.isRead
+                        ? 'bg-white hover:bg-cou-bg-page'
+                        : 'bg-cou-blue-light/40 hover:bg-cou-blue-light/65'
+                    }`}
                   >
-                    {formatShortDate(item.createdAt)}
-                  </time>
-                </button>
-              </li>
-            ))}
-          </ul>
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <Bell
+                        className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                          item.isRead ? 'text-cou-text-muted' : 'text-cou-blue'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-cou-text-main">{item.title}</p>
+                        <p className="mt-0.5 text-xs text-cou-text-muted">{item.message}</p>
+                      </div>
+                    </div>
+                    <time
+                      dateTime={item.createdAt}
+                      className="shrink-0 text-[11px] text-cou-text-muted tabular-nums"
+                    >
+                      {formatShortDate(item.createdAt)}
+                    </time>
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            <div className="border-t border-cou-border pt-3 flex items-center justify-end text-xs">
+              <Link
+                to="/applicant/notifications"
+                className="font-semibold text-cou-blue hover:underline whitespace-nowrap"
+              >
+                All Account Notifications →
+              </Link>
+            </div>
+          </div>
         )}
       </Card>
 

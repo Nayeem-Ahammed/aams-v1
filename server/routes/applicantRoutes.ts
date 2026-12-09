@@ -47,6 +47,7 @@ const createDraftSchema = z
   .object({
     cycleId: z.string().trim().min(1, 'Admission cycle ID is required.'),
     programId: z.string().trim().min(1, 'Admission unit ID is required.'),
+    zone: z.string().trim().max(120).optional(),
   })
   .strict();
 
@@ -282,7 +283,15 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
       if (!applicantId) {
         throw unauthorized('Applicant profile not found.');
       }
-      const view = await serverAdmitCardService.getMyAdmitCard(repos, applicantId);
+      const applicationId =
+        typeof req.query.applicationId === 'string' && req.query.applicationId.trim()
+          ? req.query.applicationId.trim()
+          : undefined;
+      const view = await serverAdmitCardService.getMyAdmitCard(
+        repos,
+        applicantId,
+        applicationId
+      );
       res.json(view);
     } catch (error) {
       next(error);
@@ -384,6 +393,28 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
     }
   );
 
+  router.get('/applications', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const applicantId = req.user?.applicantId;
+      if (!applicantId) {
+        throw unauthorized('Applicant profile not found.');
+      }
+      const cycleId =
+        typeof req.query.cycleId === 'string' && req.query.cycleId.trim()
+          ? req.query.cycleId.trim()
+          : undefined;
+      const applications = await serverApplicationService.getApplicationsByApplicant(
+        repos,
+        applicantId,
+        cycleId
+      );
+      res.json({ applications });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/application', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
@@ -395,12 +426,12 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
         typeof req.query.cycleId === 'string' && req.query.cycleId.trim()
           ? req.query.cycleId.trim()
           : undefined;
-      const application = await serverApplicationService.getMyApplication(
+      const applications = await serverApplicationService.getApplicationsByApplicant(
         repos,
         applicantId,
         cycleId
       );
-      res.json({ application });
+      res.json({ application: applications[0] ?? null });
     } catch (error) {
       next(error);
     }
@@ -435,13 +466,14 @@ export function createApplicantRouter(repos: ServerRepositories, appEnv: AppEnv)
         if (!applicantId) {
           throw unauthorized('Applicant profile not found.');
         }
-        const { cycleId, programId } = req.body as z.infer<typeof createDraftSchema>;
+        const { cycleId, programId, zone } = req.body as z.infer<typeof createDraftSchema>;
         const application = await serverApplicationService.createDraft(
           repos,
           appEnv,
           applicantId,
           cycleId,
-          programId
+          programId,
+          zone ?? ''
         );
         res.status(201).json({ application });
       } catch (error) {

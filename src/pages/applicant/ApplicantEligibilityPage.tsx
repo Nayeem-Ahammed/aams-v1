@@ -122,7 +122,8 @@ export function ApplicantEligibilityPage() {
   const [applicant, setApplicant] = useState<Applicant | null>(null);
   const [savedRecord, setSavedRecord] = useState<AcademicRecord | null>(null);
   const [verification, setVerification] = useState<ApplicantVerificationRecord | null>(null);
-  const [existingApp, setExistingApp] = useState<Application | null>(null);
+  const [existingApps, setExistingApps] = useState<Application[]>([]);
+  const existingApp = existingApps[0] ?? null;
   const [unitResults, setUnitResults] = useState<UnitEligibilityResult[]>([]);
   const [eligibilityLoading, setEligibilityLoading] = useState(false);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
@@ -229,19 +230,20 @@ export function ApplicantEligibilityPage() {
       setCycle(activeCycle);
       setApplicant(profile);
 
-      const [record, app, serverVerification] = await Promise.all([
+      const [record, apps, serverVerification] = await Promise.all([
         academicRecordService.getMyAcademicRecord(profile.id),
         activeCycle
-          ? applicationService.getMyApplication(profile.id, activeCycle.id)
-          : Promise.resolve(null),
+          ? applicationService.getApplicationsByApplicant(profile.id, activeCycle.id)
+          : Promise.resolve([]),
         apiEnabled
           ? academicDatasetClientService.getMyVerification().catch(() => null)
           : Promise.resolve(null),
       ]);
       if (!mountedRef.current) return;
 
+      const app = apps[0] ?? null;
       setSavedRecord(record);
-      setExistingApp(app);
+      setExistingApps(apps);
       setVerification(serverVerification);
 
       if (apiEnabled && serverVerification) {
@@ -276,7 +278,7 @@ export function ApplicantEligibilityPage() {
     void loadPage();
   }, [loadPage]);
 
-  const isLocked = Boolean(existingApp && existingApp.status !== 'DRAFT');
+  const isLocked = existingApps.some((a) => a.status !== 'DRAFT');
   const cycleWindow = isCycleOpenForApplication(cycle);
 
   const updateField = (key: keyof AcademicFormState, value: string) => {
@@ -457,20 +459,20 @@ export function ApplicantEligibilityPage() {
     setProceedError(null);
     setProceeding(true);
     try {
-      if (existingApp) {
-        if (existingApp.status !== 'DRAFT') {
-          navigate('/applicant/application');
-          return;
-        }
-        if (existingApp.programId !== selectedProgramId) {
-          await applicationService.changeDraftProgram(existingApp.id, selectedProgramId);
-          toast.success('Draft unit updated');
-        }
-      } else {
-        await applicationService.createDraft(applicant.id, cycle.id, selectedProgramId);
+      const existingForUnit = await applicationService.getApplicationByApplicantAndUnit(
+        applicant.id,
+        selectedProgramId,
+        cycle.id
+      );
+      if (!existingForUnit) {
+        await applicationService.createApplication(applicant.id, selectedProgramId, {
+          cycleId: cycle.id,
+          programId: selectedProgramId,
+          requireAcademicRecord: true,
+        });
         toast.success('Draft application started');
       }
-      navigate('/applicant/application');
+      navigate(`/applicant/application?unitId=${encodeURIComponent(selectedProgramId)}`);
     } catch (err) {
       if (mountedRef.current) {
         setProceedError(
@@ -493,7 +495,7 @@ export function ApplicantEligibilityPage() {
   const existingProgramName =
     existingApp && unitResults.find((r) => r.program.id === existingApp.programId)?.program.name;
 
-  const canSelectUnit = !existingApp || existingApp.status === 'DRAFT';
+  const canSelectUnit = cycleWindow.open;
   const eligibleUnitsCount = unitResults.filter((r) => r.eligible).length;
   const hasVerifiedRecord = apiEnabled ? Boolean(verification) : Boolean(savedRecord);
   const canContinue =

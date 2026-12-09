@@ -13,7 +13,7 @@ const SUPPORT_TOPICS = [
   {
     title: 'Photo & Signature Specifications',
     detail:
-      'Upload a clear recent portrait photograph (300×300 px, max 100 KB, JPEG/PNG) and your signature (20×100 px, max 100 KB) after submitting the application form.',
+      'Upload a clear recent portrait photograph (300×300 px, max 100 KB, JPEG/PNG) and your signature (100×20 px, max 100 KB) after submitting the application form.',
     to: '/applicant/documents',
     cta: 'Open Documents',
   },

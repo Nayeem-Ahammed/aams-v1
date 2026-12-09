@@ -166,10 +166,13 @@ export const demoDataService = {
         applicantId: aid,
         cycleId: cycle.id,
         programId: program.id,
+        unitId: program.id,
+        zone: '',
         applicationNo: appNo,
         status: 'CONFIRMED',
         eligibilityStatus: 'ELIGIBLE',
         submittedAt: isoAt,
+        createdAt: isoAt,
         updatedAt: isoAt,
         isDemo: true,
       });

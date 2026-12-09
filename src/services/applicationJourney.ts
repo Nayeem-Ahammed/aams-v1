@@ -208,9 +208,9 @@ export function buildLiveApplicationMilestones(
           application?.exceptionReasons?.[0] ||
           'One or more documents require attention. Re-upload and re-verify.')
         : docsDone
-          ? 'Photo (300×300) and Signature (20×100) verified.'
+          ? 'Photo (300×300) and Signature (100×20) verified.'
           : status === 'SUBMITTED'
-            ? 'Upload Photo (300×300) and Signature (20×100), then submit.'
+            ? 'Upload Photo (300×300) and Signature (100×20), then submit.'
             : 'Submit your application form first to unlock document uploads.',
       meta:
         checklist.length > 0
@@ -451,9 +451,9 @@ export function buildPreviewMilestones(
       stepNumber: 3,
       label: 'Documents',
       completedNote:
-        'Photo (300×300) and Signature (20×100) verified.',
+        'Photo (300×300) and Signature (100×20) verified.',
       currentNote:
-        'Upload Photo (300×300) and Signature (20×100), then submit.',
+        'Upload Photo (300×300) and Signature (100×20), then submit.',
       lockedNote: 'Unlocks after Application submission.',
       completedDate: '2026-04-04T14:20:00.000Z',
       meta: '2 verified · 2 of 2 uploaded',

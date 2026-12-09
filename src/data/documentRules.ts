@@ -50,9 +50,9 @@ export const DOCUMENT_RULES: Record<DocumentType, DocumentRuleConfig> = {
     maxSizeBytes: 100 * 1024,
     maxSizeLabel: '100 KB',
     maxPreviewBytes: MAX_PREVIEW_BYTES,
-    exactWidth: 20,
-    exactHeight: 100,
-    requirementSummary: '20×100 px, max 100 KB (JPEG/PNG)',
+    exactWidth: 100,
+    exactHeight: 20,
+    requirementSummary: '100×20 px, max 100 KB (JPEG/PNG)',
   },
 };
 

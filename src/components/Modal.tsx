@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
-export type ModalSize = 'sm' | 'md' | 'lg';
+export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
 
 interface ModalProps {
   open: boolean;
@@ -19,6 +19,7 @@ const SIZE_CLASSES: Record<ModalSize, string> = {
   sm: 'md:max-w-sm',
   md: 'md:max-w-lg',
   lg: 'md:max-w-2xl',
+  xl: 'md:max-w-3xl',
 };
 
 const FOCUSABLE_SELECTOR = [

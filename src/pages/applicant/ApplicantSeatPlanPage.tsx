@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, MapPin } from 'lucide-react';
 import {
   Alert,
@@ -11,9 +11,10 @@ import {
   LoadingState,
   StatusBadge,
 } from '../../components';
-import type { Application } from '../../data/types';
+import type { Application, Payment } from '../../data/types';
 import { applicantProfileService } from '../../services/applicantProfileService';
 import { authService } from '../../services/authService';
+import { paymentService } from '../../services/paymentService';
 import { seatPlanService, type ApplicantSeatView } from '../../services/seatPlanService';
 
 function getEarlierActionForSeat(application: Application | null): {
@@ -26,7 +27,7 @@ function getEarlierActionForSeat(application: Application | null): {
       to: '/applicant/eligibility',
       label: 'Check Eligibility & Apply',
       description:
-        'Start your application, verify documents, confirm payment, and receive an Admit Card before viewing your exam seat plan.',
+        'Start your application, verify documents, and confirm fee payment before viewing your exam seat plan.',
     };
   }
   switch (application.status) {
@@ -50,29 +51,44 @@ function getEarlierActionForSeat(application: Application | null): {
       return {
         to: '/applicant/payment',
         label: 'Complete Fee Payment',
-        description: 'Confirm your application fee payment so your Admit Card can be issued.',
+        description: 'Confirm your application fee payment so you can access seat plan updates.',
       };
     case 'CONFIRMED':
       return {
-        to: '/applicant/admit-card',
-        label: 'View Admit Card Status',
+        to: '/applicant/status',
+        label: 'View Application Status',
         description:
-          'Your Admit Card must be issued by the admission office before exam seat assignment.',
+          'Your fee payment is confirmed. Your exam seat plan will appear here once published by the admission office.',
       };
     default:
       return {
-        to: '/applicant/admit-card',
-        label: 'Go to Admit Card',
-        description: 'Your Admit Card must be issued before your seat plan is available.',
+        to: '/applicant/status',
+        label: 'View Application Status',
+        description: 'Your exam seat plan will appear here once published by the admission office.',
       };
   }
 }
 
+function isApplicationPaid(app: Application | null, payments: Payment[]): boolean {
+  if (!app) return false;
+  if (payments.some((p) => p.applicationId === app.id && p.status === 'PAID')) {
+    return true;
+  }
+  return ['CONFIRMED', 'ADMIT_CARD_ISSUED', 'SEAT_ASSIGNED', 'RESULT_PUBLISHED'].includes(
+    app.status
+  );
+}
+
 export function ApplicantSeatPlanPage() {
   const mountedRef = useRef(true);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedAppId = searchParams.get('applicationId') ?? undefined;
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [seatViews, setSeatViews] = useState<ApplicantSeatView[]>([]);
   const [seatView, setSeatView] = useState<ApplicantSeatView | null>(null);
+  const [payments, setPayments] = useState<Payment[]>([]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -96,6 +112,8 @@ export function ApplicantSeatPlanPage() {
       const applicant = await applicantProfileService.getApplicantByUserId(currentUser.id);
       if (!mountedRef.current) return;
       if (!applicant) {
+        setSeatViews([]);
+        setPayments([]);
         setSeatView({
           state: 'LOCKED',
           application: null,
@@ -107,9 +125,26 @@ export function ApplicantSeatPlanPage() {
         return;
       }
 
-      const view = await seatPlanService.getMySeat(applicant.id);
+      const [views, paymentList] = await Promise.all([
+        seatPlanService.getMySeats(applicant.id),
+        paymentService.getMyPayments(applicant.id).catch(() => []),
+      ]);
       if (!mountedRef.current) return;
-      setSeatView(view);
+
+      setSeatViews(views);
+      setPayments(paymentList);
+
+      const selected =
+        (requestedAppId
+          ? views.find((v) => v.application?.id === requestedAppId)
+          : undefined) ??
+        views.find((v) => v.state === 'PUBLISHED') ??
+        views.find((v) => v.state === 'NOT_PUBLISHED') ??
+        views[0] ??
+        (await seatPlanService.getMySeat(applicant.id, requestedAppId));
+
+      if (!mountedRef.current) return;
+      setSeatView(selected);
       setLoading(false);
     } catch (err) {
       if (mountedRef.current) {
@@ -117,7 +152,7 @@ export function ApplicantSeatPlanPage() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [requestedAppId]);
 
   useEffect(() => {
     void loadSeatPlan();
@@ -130,6 +165,35 @@ export function ApplicantSeatPlanPage() {
   if (error) {
     return <ErrorState message={error} onRetry={() => void loadSeatPlan()} />;
   }
+
+  const unitSwitcher =
+    seatViews.length > 1 ? (
+      <div
+        role="group"
+        aria-label="Select application unit"
+        className="flex flex-wrap items-center gap-2"
+      >
+        <span className="text-xs font-semibold text-cou-text-muted">Unit Application:</span>
+        {seatViews.map((v) => {
+          if (!v.application) return null;
+          const active = seatView?.application?.id === v.application.id;
+          return (
+            <button
+              key={v.application.id}
+              type="button"
+              onClick={() => setSearchParams({ applicationId: v.application!.id })}
+              className={`min-h-[34px] rounded-[4px] border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                active
+                  ? 'border-cou-blue bg-cou-blue text-white'
+                  : 'border-cou-border bg-white text-cou-text-main hover:border-cou-blue hover:text-cou-blue'
+              }`}
+            >
+              {v.program ? `Unit ${v.program.unitCode}` : v.application.applicationNo}
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
 
   if (!seatView || seatView.state === 'LOCKED') {
     const earlier = getEarlierActionForSeat(seatView?.application ?? null);
@@ -147,9 +211,11 @@ export function ApplicantSeatPlanPage() {
           </h1>
         </header>
 
+        {unitSwitcher}
+
         <Card banner="Seat Plan Locked">
           <EmptyState
-            title="Admit card required before seat plan"
+            title="Seat plan not available yet"
             description={earlier.description}
             action={
               <Link
@@ -184,6 +250,8 @@ export function ApplicantSeatPlanPage() {
             {seatView.program ? ` · ${seatView.program.name}` : ''}
           </p>
         </header>
+
+        {unitSwitcher}
 
         <Alert
           variant="info"
@@ -226,16 +294,6 @@ export function ApplicantSeatPlanPage() {
               tabular={false}
             />
           </dl>
-
-          <div className="mt-4 flex justify-end border-t border-cou-border pt-4">
-            <Link
-              to="/applicant/admit-card"
-              className="inline-flex min-h-[44px] md:min-h-[40px] items-center gap-2 rounded-[4px] border border-cou-border bg-white px-4 py-2 text-sm font-semibold text-cou-blue hover:bg-cou-blue-light"
-            >
-              <span>View Admit Card</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
-          </div>
         </Card>
       </div>
     );
@@ -243,6 +301,7 @@ export function ApplicantSeatPlanPage() {
 
   const { seat } = seatView;
   if (!seat) return null;
+  const isPaid = isApplicationPaid(seatView.application, payments);
 
   return (
     <div className="mx-auto max-w-[1040px] space-y-6">
@@ -260,6 +319,8 @@ export function ApplicantSeatPlanPage() {
           Your examination center, room, and seat assignment for Roll {seat.rollNumber}.
         </p>
       </header>
+
+      {unitSwitcher}
 
       <Alert
         variant="success"
@@ -305,18 +366,20 @@ export function ApplicantSeatPlanPage() {
           <InfoRow label="Exam Time" value={seat.examTime} />
         </dl>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-cou-border pt-4">
-          <p className="text-xs text-cou-text-muted">
-            Your Admit Card now reflects this published seat assignment.
-          </p>
-          <Link
-            to="/applicant/admit-card"
-            className="inline-flex min-h-[44px] md:min-h-[40px] items-center gap-2 rounded-[4px] bg-cou-blue px-4 py-2 text-sm font-semibold text-white hover:bg-cou-blue-dark"
-          >
-            <span>Open Admit Card</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
-        </div>
+        {isPaid && seatView.application && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-cou-border pt-4">
+            <p className="text-xs text-cou-text-muted">
+              Your Admit Card is ready with this published seat assignment.
+            </p>
+            <Link
+              to={`/applicant/admit-card?applicationId=${encodeURIComponent(seatView.application.id)}`}
+              className="inline-flex min-h-[44px] md:min-h-[40px] items-center gap-2 rounded-[4px] bg-cou-blue px-4 py-2 text-sm font-semibold text-white hover:bg-cou-blue-dark"
+            >
+              <span>Admit Card</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
+        )}
       </Card>
     </div>
   );

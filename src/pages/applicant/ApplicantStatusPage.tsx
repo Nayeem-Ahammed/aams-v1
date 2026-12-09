@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Eye, RotateCcw } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowRight, CheckCircle2, Eye, IdCard, RotateCcw } from 'lucide-react';
 import { isApiMode } from '../../config/dataSource';
 import type {
   AcademicRecord,
@@ -40,12 +40,17 @@ import { seatPlanService, type ApplicantSeatView } from '../../services/seatPlan
 
 export function ApplicantStatusPage() {
   const mountedRef = useRef(true);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedAppId = searchParams.get('applicationId') ?? undefined;
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [cycle, setCycle] = useState<AdmissionCycle | null>(null);
   const [academicRecord, setAcademicRecord] = useState<AcademicRecord | null>(null);
   const [verification, setVerification] = useState<ApplicantVerificationRecord | null>(null);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [programsById, setProgramsById] = useState<Record<string, Program>>({});
   const [application, setApplication] = useState<Application | null>(null);
   const [program, setProgram] = useState<Program | null>(null);
   const [checklist, setChecklist] = useState<DocumentChecklistItem[]>([]);
@@ -87,40 +92,59 @@ export function ApplicantStatusPage() {
         return;
       }
 
-      const [record, serverVerification, app, paymentList, admitCard, seat, result] =
-        await Promise.all([
-          academicRecordService.getMyAcademicRecord(applicant.id),
-          isApiMode()
-            ? academicDatasetClientService.getMyVerification().catch(() => null)
-            : Promise.resolve(null),
-          activeCycle
-            ? applicationService.getMyApplication(applicant.id, activeCycle.id)
-            : Promise.resolve(null),
-          paymentService.getMyPayments(applicant.id).catch(() => []),
-          admitCardService.getMyAdmitCard(applicant.id).catch(() => null),
-          seatPlanService.getMySeat(applicant.id).catch(() => null),
-          resultService.getMyResult(applicant.id).catch(() => null),
-        ]);
+      const [record, serverVerification, apps, paymentList] = await Promise.all([
+        academicRecordService.getMyAcademicRecord(applicant.id),
+        isApiMode()
+          ? academicDatasetClientService.getMyVerification().catch(() => null)
+          : Promise.resolve(null),
+        activeCycle
+          ? applicationService.getApplicationsByApplicant(applicant.id, activeCycle.id)
+          : applicationService.getApplicationsByApplicant(applicant.id),
+        paymentService.getMyPayments(applicant.id).catch(() => []),
+      ]);
+      const app =
+        (requestedAppId ? apps.find((a) => a.id === requestedAppId) : undefined) ??
+        apps.find((a) => a.status !== 'DRAFT') ??
+        apps[0] ??
+        null;
+
+      const [admitCard, seat, result] = await Promise.all([
+        admitCardService.getMyAdmitCard(applicant.id, app?.id).catch(() => null),
+        seatPlanService.getMySeat(applicant.id, app?.id).catch(() => null),
+        resultService.getMyResult(applicant.id).catch(() => null),
+      ]);
 
       if (!mountedRef.current) return;
 
       setAcademicRecord(record);
       setVerification(serverVerification);
+      setApplications(apps);
       setApplication(app);
       setPayments(paymentList);
       setAdmitCardView(admitCard);
       setSeatView(seat);
       setResultView(result);
 
+      const progEntries = await Promise.all(
+        Array.from(new Set(apps.map((a) => a.programId))).map(async (pid) => {
+          const p = await programService.getProgramById(pid).catch(() => null);
+          return p ? ([pid, p] as const) : null;
+        })
+      );
+      if (!mountedRef.current) return;
+      const progMap: Record<string, Program> = {};
+      for (const entry of progEntries) {
+        if (entry) progMap[entry[0]] = entry[1];
+      }
+      setProgramsById(progMap);
+
       if (app) {
-        const [prog, docs] = await Promise.all([
-          programService.getProgramById(app.programId).catch(() => null),
+        const docs =
           app.status !== 'DRAFT'
-            ? documentService.getDocumentChecklist(app.id).catch(() => [])
-            : Promise.resolve([]),
-        ]);
+            ? await documentService.getDocumentChecklist(app.id).catch(() => [])
+            : [];
         if (!mountedRef.current) return;
-        setProgram(prog);
+        setProgram(progMap[app.programId] ?? null);
         setChecklist(docs);
       } else {
         setProgram(null);
@@ -134,7 +158,7 @@ export function ApplicantStatusPage() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [requestedAppId]);
 
   useEffect(() => {
     void loadStatus();
@@ -243,6 +267,34 @@ export function ApplicantStatusPage() {
         </Link>
       </header>
 
+      {applications.length > 1 && (
+        <div
+          role="group"
+          aria-label="Select application unit"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <span className="text-xs font-semibold text-cou-text-muted">Unit Application:</span>
+          {applications.map((a) => {
+            const p = programsById[a.programId];
+            const active = application?.id === a.id;
+            return (
+              <button
+                key={a.id}
+                type="button"
+                onClick={() => setSearchParams({ applicationId: a.id })}
+                className={`min-h-[34px] rounded-[4px] border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'border-cou-blue bg-cou-blue text-white'
+                    : 'border-cou-border bg-white text-cou-text-main hover:border-cou-blue hover:text-cou-blue'
+                }`}
+              >
+                {p ? `Unit ${p.unitCode}` : a.applicationNo}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Stage Preview Switcher + Overall Progress Strip */}
       <section
         aria-label="Status mode and stage switcher"
@@ -320,39 +372,61 @@ export function ApplicantStatusPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
         <Card title="Live Application Summary" className="lg:col-span-5">
           {application ? (
-            <dl>
-              <InfoRow label="Application Number" value={application.applicationNo} />
-              <InfoRow
-                label="Admission Unit"
-                value={
-                  program
-                    ? `${program.name} (Unit ${program.unitCode})`
-                    : application.programId
-                }
-                tabular={false}
-              />
-              <InfoRow
-                label="Official Status"
-                value={<StatusBadge status={application.status} />}
-                tabular={false}
-              />
-              {admitCardView && (
-                <InfoRow label="Roll Number" value={admitCardView.admitCard.rollNumber} />
-              )}
-              {seatView?.seat && (
+            <div className="space-y-4">
+              <dl>
+                <InfoRow label="Application Number" value={application.applicationNo} />
                 <InfoRow
-                  label="Exam Seat"
-                  value={`${seatView.seat.buildingName}, Room ${seatView.seat.roomNumber} · Seat #${seatView.seat.seatNumber}`}
+                  label="Admission Unit"
+                  value={
+                    program
+                      ? `${program.name} (Unit ${program.unitCode})`
+                      : application.programId
+                  }
                   tabular={false}
                 />
-              )}
-              {resultView?.result && (
                 <InfoRow
-                  label="Published Score"
-                  value={`${resultView.result.totalMarks}/${resultView.result.maxTotalMarks} (${resultView.result.passStatus})`}
+                  label="Official Status"
+                  value={<StatusBadge status={application.status} />}
+                  tabular={false}
                 />
-              )}
-            </dl>
+                {admitCardView && (
+                  <InfoRow label="Roll Number" value={admitCardView.admitCard.rollNumber} />
+                )}
+                {seatView?.state === 'PUBLISHED' && seatView.seat && (
+                  <InfoRow
+                    label="Exam Seat"
+                    value={`${seatView.seat.buildingName}, Room ${seatView.seat.roomNumber} · Seat #${seatView.seat.seatNumber}`}
+                    tabular={false}
+                  />
+                )}
+                {resultView?.result && (
+                  <InfoRow
+                    label="Published Score"
+                    value={`${resultView.result.totalMarks}/${resultView.result.maxTotalMarks} (${resultView.result.passStatus})`}
+                  />
+                )}
+              </dl>
+
+              {(Boolean(admitCardView) ||
+                (seatView?.state === 'PUBLISHED' && Boolean(seatView.seat))) &&
+                (payments.some((p) => p.applicationId === application.id && p.status === 'PAID') ||
+                  [
+                    'CONFIRMED',
+                    'ADMIT_CARD_ISSUED',
+                    'SEAT_ASSIGNED',
+                    'RESULT_PUBLISHED',
+                  ].includes(application.status)) && (
+                  <div className="border-t border-cou-border pt-3">
+                    <Link
+                      to={`/applicant/admit-card?applicationId=${encodeURIComponent(application.id)}`}
+                      className="inline-flex min-h-[38px] items-center gap-2 rounded-[4px] bg-cou-blue px-3.5 py-2 text-xs font-semibold text-white hover:bg-cou-blue-dark"
+                    >
+                      <IdCard className="h-4 w-4" aria-hidden="true" />
+                      <span>Admit Card</span>
+                    </Link>
+                  </div>
+                )}
+            </div>
           ) : (
             <div className="space-y-2 py-2">
               <p className="text-sm font-medium text-cou-text-main">

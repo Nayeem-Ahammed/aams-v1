@@ -361,6 +361,7 @@ export const serverSeatPlanService = {
       seatsAllocatedCount: seatPlans.length,
       cardsWithoutSeatsCount,
       isPublished,
+      status: isPublished ? 'published' : 'draft',
       allocationState,
     };
   },

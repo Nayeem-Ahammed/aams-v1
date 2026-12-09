@@ -127,6 +127,7 @@ export function ApplicantProfilePage() {
   const [applicant, setApplicant] = useState<Applicant | null>(null);
   const [cycle, setCycle] = useState<AdmissionCycle | null>(null);
   const [application, setApplication] = useState<Application | null>(null);
+  const [applications, setApplications] = useState<Application[]>([]);
   const [academicRecord, setAcademicRecord] = useState<AcademicRecord | null>(null);
   const [verification, setVerification] = useState<ApplicantVerificationRecord | null>(null);
   const [documentPhotoUrl, setDocumentPhotoUrl] = useState<string | null>(null);
@@ -189,20 +190,22 @@ export function ApplicantProfilePage() {
         return;
       }
 
-      const [app, record, serverVerification] = await Promise.all([
+      const [apps, record, serverVerification] = await Promise.all([
         activeCycle
-          ? applicationService.getMyApplication(applicantRecord.id, activeCycle.id)
-          : applicationService.getMyApplication(applicantRecord.id),
+          ? applicationService.getApplicationsByApplicant(applicantRecord.id, activeCycle.id)
+          : applicationService.getApplicationsByApplicant(applicantRecord.id),
         academicRecordService.getMyAcademicRecord(applicantRecord.id).catch(() => null),
         isApiMode()
           ? academicDatasetClientService.getMyVerification().catch(() => null)
           : Promise.resolve(null),
       ]);
       if (!mountedRef.current) return;
+      const app = apps.find((a) => a.status !== 'DRAFT') ?? apps[0] ?? null;
 
       setUser(currentUser);
       setApplicant(applicantRecord);
       setCycle(activeCycle);
+      setApplications(apps);
       setApplication(app);
       setAcademicRecord(record);
       setVerification(serverVerification);
@@ -235,7 +238,7 @@ export function ApplicantProfilePage() {
     void loadProfile();
   }, [loadProfile]);
 
-  const isEditPermitted = !application || application.status === 'DRAFT';
+  const isEditPermitted = applications.every((a) => a.status === 'DRAFT');
 
   const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -337,9 +340,19 @@ export function ApplicantProfilePage() {
     setSaving(true);
     try {
       const updatedApplicant = await applicantProfileService.saveMyProfile(applicant.id, form);
-      if (application && application.status === 'DRAFT') {
-        const updatedApp = await applicationService.saveDraft(application.id, form);
-        if (mountedRef.current) setApplication(updatedApp);
+      const draftApps = applications.filter((a) => a.status === 'DRAFT');
+      if (draftApps.length > 0) {
+        const updatedDrafts = await Promise.all(
+          draftApps.map((draftApp) => applicationService.saveDraft(draftApp.id, form))
+        );
+        if (mountedRef.current) {
+          const byId = new Map(updatedDrafts.map((d) => [d.id, d]));
+          const nextApps = applications.map((a) => byId.get(a.id) ?? a);
+          setApplications(nextApps);
+          if (application && byId.has(application.id)) {
+            setApplication(byId.get(application.id) ?? null);
+          }
+        }
       }
       if (!mountedRef.current) return;
       setApplicant(updatedApplicant);

@@ -687,7 +687,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
   {
     id: 'test-18',
     group: 'Application lifecycle',
-    name: 'Duplicate (applicantId, cycleId) application is rejected',
+    name: 'Applicant can apply to multiple units but duplicate (applicantId, unitId) is rejected',
     async run() {
       const { applicant } = await registerApplicantAndGetProfile('dup');
       const cycle = await cycleService.getActiveCycle();
@@ -697,12 +697,28 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const unitB = programs.find((p) => p.unitCode === 'B') ?? programs[1];
 
       await academicRecordService.saveMyAcademicRecord(applicant.id, VALID_ACADEMIC_DATA, cycle.id);
-      await applicationService.createDraft(applicant.id, cycle.id, unitA.id);
+      const appA = await applicationService.createApplication(applicant.id, unitA.id, {
+        cycleId: cycle.id,
+      });
+      const appB = await applicationService.createApplication(applicant.id, unitB.id, {
+        cycleId: cycle.id,
+      });
+      assert(appA.id !== appB.id, 'Unit A and Unit B applications must be distinct');
+
+      const allApps = await applicationService.getApplicationsByApplicant(applicant.id, cycle.id);
+      assertEqual(allApps.length, 2, 'Applicant should have 2 unit applications');
+
+      const foundA = await applicationService.getApplicationByApplicantAndUnit(
+        applicant.id,
+        unitA.id,
+        cycle.id
+      );
+      assertEqual(foundA?.id, appA.id, 'Lookup by unit A should return Unit A application');
 
       await assertRejects(
-        () => applicationService.createDraft(applicant.id, cycle.id, unitB.id),
-        /one application per applicant per cycle/i,
-        'Second application in same cycle must be rejected'
+        () => applicationService.createApplication(applicant.id, unitA.id, { cycleId: cycle.id }),
+        /already applied/i,
+        'Second application for the same unit must be rejected'
       );
     },
   },
@@ -952,9 +968,9 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await registerApplicantAndGetProfile('attacker');
 
       await assertRejects(
-        () => applicationService.getMyApplication(userB.applicant.id, cycle.id),
+        () => applicationService.getApplicationsByApplicant(userB.applicant.id, cycle.id),
         /Access denied/i,
-        'Cannot read another applicant application'
+        'Cannot read another applicant applications'
       );
       await assertRejects(
         () => applicationService.getApplicationById(appB.id),
@@ -1190,8 +1206,8 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       );
       const oversizedSig = makeMockPngFile(
         'big_sig.png',
-        20,
         100,
+        20,
         12,
         DOCUMENT_RULES.SIGNATURE.maxSizeBytes + 1024
       );
@@ -1214,13 +1230,13 @@ const TEST_DEFINITIONS: TestDefinition[] = [
   {
     id: 'test-31',
     group: 'Document handling & verification',
-    name: 'Exact dimension checks require 300x300 photo and 20x100 signature',
+    name: 'Exact dimension checks require 300x300 photo and 100x20 signature',
     async run() {
       const { application } = await createSubmittedApplication('m2dims');
       const wrongPhoto = makeMockPngFile('wrong_photo.png', 250, 280, 1);
-      const wrongSig = makeMockPngFile('wrong_sig.png', 100, 20, 2);
+      const wrongSig = makeMockPngFile('wrong_sig.png', 20, 100, 2);
       const validPhoto = makeMockPngFile('passport.png', 300, 300, 4);
-      const validSig = makeMockPngFile('signature.png', 20, 100, 5);
+      const validSig = makeMockPngFile('signature.png', 100, 20, 5);
 
       await assertRejects(
         () => documentService.uploadDocument(application.id, 'PHOTO', wrongPhoto),
@@ -1229,8 +1245,8 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       );
       await assertRejects(
         () => documentService.uploadDocument(application.id, 'SIGNATURE', wrongSig),
-        /20×100 px/,
-        'Signature != 20x100 must be rejected'
+        /100×20 px/,
+        'Signature != 100x20 must be rejected'
       );
 
       const uploadedPhoto = await documentService.uploadDocument(application.id, 'PHOTO', validPhoto);
@@ -1238,8 +1254,8 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       assertEqual(uploadedPhoto.document.height, 300, 'Valid photo height saved');
 
       const uploadedSig = await documentService.uploadDocument(application.id, 'SIGNATURE', validSig);
-      assertEqual(uploadedSig.document.width, 20, 'Valid signature width saved');
-      assertEqual(uploadedSig.document.height, 100, 'Valid signature height saved');
+      assertEqual(uploadedSig.document.width, 100, 'Valid signature width saved');
+      assertEqual(uploadedSig.document.height, 20, 'Valid signature height saved');
     },
   },
   {
@@ -1309,7 +1325,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         application.id,
         'SIGNATURE',
-        makeMockPngFile('sig.png', 20, 100, 22)
+        makeMockPngFile('sig.png', 100, 20, 22)
       );
 
       const flagged = await documentService.runAutomatedVerification(application.id);
@@ -1347,7 +1363,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       const sigRes = await documentService.uploadDocument(
         application.id,
         'SIGNATURE',
-        makeMockPngFile('sig.png', 20, 100, 32)
+        makeMockPngFile('sig.png', 100, 20, 32)
       );
       // Simulate duplicate fileHash collision
       const docs = getCollection<Document>(AAMS_STORAGE_KEYS.DOCUMENTS).map((d) =>
@@ -1373,12 +1389,12 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         application.id,
         'SIGNATURE',
-        makeMockPngFile('sig_v1.png', 20, 100, 41)
+        makeMockPngFile('sig_v1.png', 100, 20, 41)
       );
       const second = await documentService.uploadDocument(
         application.id,
         'SIGNATURE',
-        makeMockPngFile('sig_v2.png', 20, 100, 42)
+        makeMockPngFile('sig_v2.png', 100, 20, 42)
       );
 
       const docs = await documentService.getMyDocuments(application.id);
@@ -1447,7 +1463,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         one.application.id,
         'SIGNATURE',
-        makeMockPngFile('sig1.png', 20, 100, 53)
+        makeMockPngFile('sig1.png', 100, 20, 53)
       );
       await documentService.runAutomatedVerification(one.application.id);
       await authService.logout();
@@ -1462,7 +1478,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         two.application.id,
         'SIGNATURE',
-        makeMockPngFile('sig2.png', 20, 100, 54)
+        makeMockPngFile('sig2.png', 100, 20, 54)
       );
       await documentService.runAutomatedVerification(two.application.id);
       await authService.logout();
@@ -1526,7 +1542,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         application.id,
         'SIGNATURE',
-        makeMockPngFile('sig_req.png', 20, 100, 62)
+        makeMockPngFile('sig_req.png', 100, 20, 62)
       );
       await documentService.runAutomatedVerification(application.id);
       await authService.logout();
@@ -1643,7 +1659,7 @@ const TEST_DEFINITIONS: TestDefinition[] = [
       await documentService.uploadDocument(
         application.id,
         'SIGNATURE',
-        makeMockPngFile('sig_reup.png', 20, 100, 83)
+        makeMockPngFile('sig_reup.png', 100, 20, 83)
       );
       await documentService.runAutomatedVerification(application.id);
       await authService.logout();
@@ -4249,7 +4265,7 @@ async function uploadCompleteValidSet(
   const r2 = await documentService.uploadDocument(
     applicationId,
     'SIGNATURE',
-    makeMockPngFile(`sig_${tag}.png`, 20, 100, 92)
+    makeMockPngFile(`sig_${tag}.png`, 100, 20, 92)
   );
   return [r1.document, r2.document];
 }

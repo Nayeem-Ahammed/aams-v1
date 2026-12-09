@@ -115,31 +115,58 @@
   font-weight: 700;
 }
 
+#aams-direct-print-sheet {
+  display: none;
+}
+
 @media print {
-  body.aams-printing-receipt * {
-    visibility: hidden !important;
-  }
-
-  body.aams-printing-receipt .aams-print-receipt-root,
-  body.aams-printing-receipt .aams-print-receipt-root * {
-    visibility: visible !important;
-  }
-
-  body.aams-printing-receipt .aams-print-receipt-root {
-    position: fixed !important;
-    inset: 0 !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    max-height: none !important;
+  html.aams-printing-receipt-html,
+  body.aams-printing-receipt {
+    height: auto !important;
+    min-height: 0 !important;
     overflow: visible !important;
     background: #FFFFFF !important;
-    border: none !important;
-    box-shadow: none !important;
-    padding: 1.5rem !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.aams-printing-receipt > *:not(#aams-direct-print-sheet) {
+    display: none !important;
+  }
+
+  body.aams-printing-receipt > #aams-direct-print-sheet {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #FFFFFF !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.aams-printing-receipt > #aams-direct-print-sheet * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   body.aams-printing-receipt .aams-no-print {
     display: none !important;
+  }
+
+  body.aams-printing-admit-card header,
+  body.aams-printing-admit-card nav,
+  body.aams-printing-admit-card aside,
+  body.aams-printing-admit-card .aams-no-print {
+    display: none !important;
+  }
+
+  body.aams-printing-admit-card main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
   }
 
   body.aams-printing-admit-card * {
@@ -149,22 +176,21 @@
   body.aams-printing-admit-card .aams-print-admit-card-root,
   body.aams-printing-admit-card .aams-print-admit-card-root * {
     visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   body.aams-printing-admit-card .aams-print-admit-card-root {
-    position: fixed !important;
-    inset: 0 !important;
+    position: static !important;
     width: 100% !important;
     max-width: 100% !important;
     background: #FFFFFF !important;
-    border: 1px solid #E2E8F0 !important;
+    border: 2px solid #14213d !important;
     box-shadow: none !important;
-    padding: 1.5rem !important;
+    padding: 1.25rem !important;
     margin: 0 !important;
-  }
-
-  body.aams-printing-admit-card .aams-no-print {
-    display: none !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   body.aams-printing-result * {

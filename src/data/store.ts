@@ -19,6 +19,7 @@ export const AAMS_STORAGE_KEYS = {
   CYCLES: 'aams_admission_cycles',
   PROGRAMS: 'aams_programs',
   APPLICATIONS: 'aams_applications',
+  APPLICATIONS_MIGRATED: 'aams_applications_migrated_v1',
   DOCUMENTS: 'aams_documents',
   PAYMENTS: 'aams_payments',
   ADMIT_CARDS: 'aams_admit_cards',
@@ -73,12 +74,149 @@ export function clearTestStorageNamespace(prefix = 'aams_test_'): void {
   keysToRemove.forEach((k) => localStorage.removeItem(k));
 }
 
+function normalizeLegacyApplicationItem(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.id !== 'string' || typeof obj.applicantId !== 'string') {
+    return null;
+  }
+  const now = new Date().toISOString();
+  const unitId =
+    typeof obj.unitId === 'string' && obj.unitId.trim()
+      ? obj.unitId
+      : typeof obj.programId === 'string'
+        ? obj.programId
+        : '';
+  const programId =
+    typeof obj.programId === 'string' && obj.programId.trim() ? obj.programId : unitId;
+  const zone = typeof obj.zone === 'string' ? obj.zone : '';
+  const createdAt =
+    typeof obj.createdAt === 'string' && obj.createdAt.trim()
+      ? obj.createdAt
+      : typeof obj.submittedAt === 'string' && obj.submittedAt.trim()
+        ? obj.submittedAt
+        : typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+          ? obj.updatedAt
+          : now;
+  const updatedAt =
+    typeof obj.updatedAt === 'string' && obj.updatedAt.trim() ? obj.updatedAt : createdAt;
+
+  return {
+    ...obj,
+    programId,
+    unitId,
+    zone,
+    createdAt,
+    updatedAt,
+  };
+}
+
+function needsApplicationMigration(item: unknown): boolean {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+  const obj = item as Record<string, unknown>;
+  return (
+    typeof obj.unitId !== 'string' ||
+    typeof obj.zone !== 'string' ||
+    typeof obj.createdAt !== 'string'
+  );
+}
+
+export function migrateApplicationsStorage(): void {
+  const LEGACY_SINGULAR_KEY = 'aams_application';
+  const rawMain = getStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS);
+  const rawLegacy = getStorageItem(LEGACY_SINGULAR_KEY);
+  const alreadyMarked = getStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS_MIGRATED) === 'true';
+
+  if (alreadyMarked && rawLegacy === null && rawMain !== null) {
+    try {
+      const quickParsed: unknown = JSON.parse(rawMain);
+      if (Array.isArray(quickParsed) && !quickParsed.some(needsApplicationMigration)) {
+        return;
+      }
+    } catch {
+      return;
+    }
+  }
+
+  let migratedItems: Record<string, unknown>[] = [];
+  let changed = false;
+
+  if (rawMain !== null) {
+    try {
+      const parsed: unknown = JSON.parse(rawMain);
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed) {
+          if (needsApplicationMigration(entry)) {
+            changed = true;
+          }
+          const normalized = normalizeLegacyApplicationItem(entry);
+          if (normalized) {
+            migratedItems.push(normalized);
+          }
+        }
+      } else if (parsed && typeof parsed === 'object') {
+        const normalized = normalizeLegacyApplicationItem(parsed);
+        if (normalized) {
+          migratedItems.push(normalized);
+        }
+        changed = true;
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+
+  if (rawLegacy !== null) {
+    try {
+      const parsedLegacy: unknown = JSON.parse(rawLegacy);
+      const legacyList = Array.isArray(parsedLegacy) ? parsedLegacy : [parsedLegacy];
+      const existingIds = new Set(migratedItems.map((m) => m.id));
+      for (const entry of legacyList) {
+        const normalized = normalizeLegacyApplicationItem(entry);
+        if (normalized && !existingIds.has(normalized.id)) {
+          migratedItems.push(normalized);
+          existingIds.add(normalized.id);
+        }
+      }
+      changed = true;
+    } catch {
+      // Ignore malformed legacy JSON
+    }
+    removeStorageItem(LEGACY_SINGULAR_KEY);
+  }
+
+  if (changed) {
+    setStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS, JSON.stringify(migratedItems));
+  }
+  setStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS_MIGRATED, 'true');
+}
+
 export function getCollection<T>(key: string): T[] {
   try {
+    if (key === AAMS_STORAGE_KEYS.APPLICATIONS) {
+      migrateApplicationsStorage();
+    }
     const raw = getStorageItem(key);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    if (key === AAMS_STORAGE_KEYS.SEAT_PLANS) {
+      return parsed.map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const seat = item as Record<string, unknown>;
+        if (seat.status === 'draft' || seat.status === 'published') {
+          return {
+            ...seat,
+            isPublished: seat.status === 'published',
+          };
+        }
+        return {
+          ...seat,
+          status: seat.isPublished === true ? 'published' : 'draft',
+        };
+      }) as T[];
+    }
+    return parsed as T[];
   } catch {
     return [];
   }
@@ -99,7 +237,10 @@ export function initializeSeedData(): void {
     setCollection(AAMS_STORAGE_KEYS.BOARD_RECORDS, []);
     setCollection(AAMS_STORAGE_KEYS.CYCLES, SEED_CYCLES);
     setCollection(AAMS_STORAGE_KEYS.PROGRAMS, SEED_PROGRAMS);
-    setCollection(AAMS_STORAGE_KEYS.APPLICATIONS, []);
+    if (getStorageItem(AAMS_STORAGE_KEYS.APPLICATIONS) === null && getStorageItem('aams_application') === null) {
+      setCollection(AAMS_STORAGE_KEYS.APPLICATIONS, []);
+    }
+    migrateApplicationsStorage();
     setCollection(AAMS_STORAGE_KEYS.DOCUMENTS, []);
     setCollection(AAMS_STORAGE_KEYS.PAYMENTS, []);
     setCollection(AAMS_STORAGE_KEYS.ADMIT_CARDS, []);
@@ -116,6 +257,8 @@ export function initializeSeedData(): void {
     setStorageItem(AAMS_STORAGE_KEYS.INITIALIZED, 'true');
     return;
   }
+
+  migrateApplicationsStorage();
 
   // Ensure F3 seed Applicant user & Applicant record exist, and upgrade legacy DEV-ONLY hashes to SHA-256.
   const existingUsers = getCollection<User>(AAMS_STORAGE_KEYS.USERS);

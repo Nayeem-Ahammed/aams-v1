@@ -39,6 +39,7 @@ const APPLICANT_LINKS = [
   { to: '/applicant/admit-card', label: 'Admit Card', icon: IdCard },
   { to: '/applicant/seat-plan', label: 'Seat Plan', icon: MapPin },
   { to: '/applicant/result', label: 'Result', icon: Award },
+  { to: '/applicant/notifications', label: 'Notifications', icon: Bell },
 ];
 
 export function ApplicantLayout({ children }: { children: React.ReactNode }) {
@@ -87,7 +88,8 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
 
         if (applicant && cycle) {
           try {
-            const app = await applicationService.getMyApplication(applicant.id, cycle.id);
+            const apps = await applicationService.getApplicationsByApplicant(applicant.id, cycle.id);
+            const app = apps.find((a) => a.status !== 'DRAFT') ?? apps[0] ?? null;
             if (app && app.status !== 'DRAFT') {
               const checklist = await documentService.getDocumentChecklist(app.id);
               const photoItem = checklist.find((item) => item.docType === 'PHOTO');
@@ -112,19 +114,37 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
       void loadHeaderUser();
     };
     window.addEventListener('aams-profile-updated', handleProfileUpdated);
+    window.addEventListener('aams-notifications-updated', handleProfileUpdated);
 
     return () => {
       active = false;
       window.removeEventListener('aams-profile-updated', handleProfileUpdated);
+      window.removeEventListener('aams-notifications-updated', handleProfileUpdated);
     };
   }, [location.pathname]);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const brandTo = getBrandDestination(currentUser ?? ({ role: 'APPLICANT' } as User));
 
-  const handleMarkRead = async (id: string) => {
-    await notificationService.markAsRead(id);
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+  const handleOpenNotification = async (notification: Notification) => {
+    if (!notification.isRead) {
+      await notificationService.markAsRead(notification.id);
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notification.id ? { ...n, isRead: true } : n))
+      );
+    }
+    const target =
+      notification.link ??
+      (notification.type === 'seat_plan_published' ||
+      notification.title === 'Your exam seat is published'
+        ? notification.applicationId
+          ? `/applicant/admit-card?applicationId=${encodeURIComponent(notification.applicationId)}`
+          : '/applicant/admit-card'
+        : null);
+    if (target) {
+      setNotifOpen(false);
+      navigate(target);
+    }
   };
 
   const handleSignOut = async () => {
@@ -224,8 +244,15 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
 
               {notifOpen && (
                 <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] max-w-80 sm:w-80 rounded-[4px] border border-cou-border bg-white shadow-lg">
-                  <div className="border-b border-cou-border px-3.5 py-2.5">
+                  <div className="flex items-center justify-between gap-2 border-b border-cou-border px-3.5 py-2.5">
                     <p className="text-xs font-semibold text-cou-text-main">Notifications</p>
+                    <Link
+                      to="/applicant/notifications"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-xs font-semibold text-cou-blue hover:underline"
+                    >
+                      View all
+                    </Link>
                   </div>
                   <div className="max-h-72 overflow-y-auto p-3">
                     {notifications.length === 0 ? (
@@ -239,9 +266,11 @@ export function ApplicantLayout({ children }: { children: React.ReactNode }) {
                           <li key={n.id} className="py-2 first:pt-0 last:pb-0">
                             <button
                               type="button"
-                              onClick={() => void handleMarkRead(n.id)}
-                              className={`block w-full rounded p-2 text-left text-xs ${
-                                n.isRead ? 'bg-white' : 'bg-cou-blue-light/45'
+                              onClick={() => void handleOpenNotification(n)}
+                              className={`block w-full rounded p-2 text-left text-xs transition-colors cursor-pointer ${
+                                n.isRead
+                                  ? 'bg-white hover:bg-cou-bg-page'
+                                  : 'bg-cou-blue-light/45 hover:bg-cou-blue-light/70'
                               }`}
                             >
                               <p className="font-semibold text-cou-text-main">{n.title}</p>

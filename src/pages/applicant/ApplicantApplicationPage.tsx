@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ShieldCheck } from 'lucide-react';
 import type {
   AcademicGroup,
@@ -146,6 +146,8 @@ function initialFormFromData(
 
 export function ApplicantApplicationPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const requestedUnitId = searchParams.get('unitId') ?? undefined;
   const toast = useToast();
   const mountedRef = useRef(true);
   const apiEnabled = isApiMode();
@@ -244,7 +246,15 @@ export function ApplicantApplicationPage() {
 
       const [app, record, serverVerification] = await Promise.all([
         activeCycle
-          ? applicationService.getMyApplication(appProfile.id, activeCycle.id)
+          ? requestedUnitId
+            ? applicationService.getApplicationByApplicantAndUnit(
+                appProfile.id,
+                requestedUnitId,
+                activeCycle.id
+              )
+            : applicationService
+                .getApplicationsByApplicant(appProfile.id, activeCycle.id)
+                .then((apps) => apps.find((a) => a.status === 'DRAFT') ?? apps[0] ?? null)
           : Promise.resolve(null),
         academicRecordService.getMyAcademicRecord(appProfile.id),
         apiEnabled
@@ -305,7 +315,7 @@ export function ApplicantApplicationPage() {
         setLoading(false);
       }
     }
-  }, [apiEnabled]);
+  }, [apiEnabled, requestedUnitId]);
 
   useEffect(() => {
     void loadPage();

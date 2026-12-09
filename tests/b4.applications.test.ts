@@ -325,4 +325,46 @@ describe('Applicant Application Lifecycle API', () => {
       .send({});
     expect(crossSubmit.status).toBe(403);
   });
+
+  it('allows one application per unit in the same cycle and blocks duplicate applications for the same unit', async () => {
+    const app = createApp({ env: testEnv, repos });
+    const student = await registerApplicant(app, 'multiunit@std.edu', 'Multi Unit Student');
+
+    const verifyRes = await student.agent
+      .post('/api/applicant/academic-verification/verify')
+      .set('X-CSRF-Token', student.csrfToken)
+      .send({
+        sscBoard: 'Dhaka',
+        sscRoll: '104521',
+        sscGpa: 5.0,
+        hscBoard: 'Dhaka',
+        hscRoll: '208911',
+        hscGpa: 5.0,
+        hscGroup: 'SCIENCE',
+      });
+    expect(verifyRes.status).toBe(200);
+
+    const unitARes = await student.agent
+      .post('/api/applicant/application/draft')
+      .set('X-CSRF-Token', student.csrfToken)
+      .send({ cycleId: 'cyc_2026_2027', programId: 'prog_unit_a' });
+    expect(unitARes.status).toBe(201);
+
+    const unitBRes = await student.agent
+      .post('/api/applicant/application/draft')
+      .set('X-CSRF-Token', student.csrfToken)
+      .send({ cycleId: 'cyc_2026_2027', programId: 'prog_unit_b' });
+    expect(unitBRes.status).toBe(201);
+
+    const dupUnitARes = await student.agent
+      .post('/api/applicant/application/draft')
+      .set('X-CSRF-Token', student.csrfToken)
+      .send({ cycleId: 'cyc_2026_2027', programId: 'prog_unit_a' });
+    expect(dupUnitARes.status).toBe(409);
+    expect(dupUnitARes.body.error.code).toBe('DUPLICATE_APPLICATION');
+
+    const listRes = await student.agent.get('/api/applicant/applications?cycleId=cyc_2026_2027');
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.applications).toHaveLength(2);
+  });
 });

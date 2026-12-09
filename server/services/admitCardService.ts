@@ -14,13 +14,17 @@ import type {
   Applicant,
   Application,
   AuditLog,
+  ExamCenter,
+  ExamRoom,
   Notification,
   PublicProgram,
   PublicUser,
+  SeatPlan,
 } from '../../src/data/types.ts';
 import type {
   AdminAdmitCardFilters,
   AdminAdmitCardListItem,
+  GenerateAdmitCardsOptions,
   GenerateAdmitCardsResult,
   PublishedSeatDetails,
 } from '../../src/services/admitCardService.ts';
@@ -45,7 +49,10 @@ export interface ServerApplicantAdmitCardView {
   prototypeNote: string;
   applicantName: string;
   fatherName: string;
+  motherName?: string;
+  quota?: string;
   photoUrl: string | null;
+  signatureDataUrl?: string;
   instructions: ReadonlyArray<string>;
   labels: typeof ADMIT_CARD_LABELS;
   seat: PublishedSeatDetails | null;
@@ -56,12 +63,26 @@ export interface ServerAdminAdmitCardFilters extends AdminAdmitCardFilters {
   limit?: number;
 }
 
+function normalizeExamSlot(examDate: string, examTime: string): string {
+  return `${examDate.trim()}__${examTime.trim().toLowerCase()}`;
+}
+
+function shuffleInPlace<T>(items: T[]): T[] {
+  for (let i = items.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
 export const serverAdmitCardService = {
   async generateAdmitCards(
     repos: ServerRepositories,
     programId: string,
-    adminUserId: string
+    adminUserId: string,
+    options: GenerateAdmitCardsOptions = {}
   ): Promise<ServerGenerateAdmitCardsResult> {
+    const autoAllocateAndPublish = options.autoAllocateAndPublish === true;
     const initialProgram = await repos.programs.getById(programId);
     if (!initialProgram) {
       throw notFound('Selected admission unit was not found.');
@@ -69,7 +90,7 @@ export const serverAdmitCardService = {
 
     return withTransactionLock(`admitcards:cycle:${initialProgram.cycleId}`, async () => {
       return repos.store.withSnapshotRollback(
-        ['admitCards', 'applications', 'notifications', 'auditLogs', 'rollCounters'],
+        ['admitCards', 'seatPlans', 'applications', 'notifications', 'auditLogs', 'rollCounters'],
         async () => {
           const program = await repos.programs.getById(programId);
           if (!program) {
@@ -93,8 +114,10 @@ export const serverAdmitCardService = {
             }
           }
           const applicantById = new Map(applicants.map((a) => [a.id, a]));
+          const appById = new Map(applications.map((a) => [a.id, a]));
 
           const programApps = applications.filter((a) => a.programId === programId);
+          const programAppIds = new Set(programApps.map((a) => a.id));
 
           let skippedAlreadyIssued = 0;
           let skippedNotConfirmed = 0;
@@ -112,7 +135,7 @@ export const serverAdmitCardService = {
             eligibleApps.push(app);
           }
 
-          if (eligibleApps.length === 0) {
+          if (eligibleApps.length === 0 && !autoAllocateAndPublish) {
             return {
               programId,
               generated: 0,
@@ -196,46 +219,290 @@ export const serverAdmitCardService = {
               updatedAt: now,
             });
 
-            const applicant = applicantById.get(app.applicantId);
-            if (applicant) {
-              const notif: Notification = {
-                id: `notif_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
-                userId: applicant.userId,
-                title: 'Admit card is ready',
-                message: `Your Admit Card (Roll ${rollNumber}) for ${program.name} (${app.applicationNo}) is ready to view and print.`,
-                isRead: false,
-                createdAt: now,
-              };
-              await repos.notifications.insert(notif);
+            if (!autoAllocateAndPublish) {
+              const applicant = applicantById.get(app.applicantId);
+              if (applicant) {
+                const notif: Notification = {
+                  id: `notif_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+                  userId: applicant.userId,
+                  applicantId: app.applicantId,
+                  applicationId: app.id,
+                  type: 'admit_card_issued',
+                  link: `/applicant/admit-card?applicationId=${encodeURIComponent(app.id)}`,
+                  title: 'Admit card is ready',
+                  message: `Your Admit Card (Roll ${rollNumber}) for ${program.name} (${app.applicationNo}) is ready to view and print.`,
+                  isRead: false,
+                  createdAt: now,
+                };
+                await repos.notifications.insert(notif);
+              }
             }
           }
 
-          if (existingCounter) {
-            await repos.rollCounters.update(counterId, { lastSeq: nextSeq });
-          } else {
-            await repos.rollCounters.insert({
-              id: counterId,
-              cycleId: program.cycleId,
-              lastSeq: nextSeq,
-            });
+          if (generatedCards.length > 0) {
+            if (existingCounter) {
+              await repos.rollCounters.update(counterId, { lastSeq: nextSeq });
+            } else {
+              await repos.rollCounters.insert({
+                id: counterId,
+                cycleId: program.cycleId,
+                lastSeq: nextSeq,
+              });
+            }
+
+            const auditEntry: AuditLog = {
+              id: `audit_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+              actorUserId: adminUserId,
+              entityType: 'ADMIT_CARD',
+              entityId: programId,
+              action: 'GENERATE_ADMIT_CARDS',
+              reason: `Batch generated ${generatedCards.length} admit card(s) for Unit ${program.unitCode}.`,
+              beforeSnapshot: JSON.stringify({ existingCount: existingCards.length }),
+              afterSnapshot: JSON.stringify({
+                generatedCount: generatedCards.length,
+                firstRoll: generatedCards[0]?.rollNumber,
+                lastRoll: generatedCards[generatedCards.length - 1]?.rollNumber,
+              }),
+              createdAt: now,
+            };
+            await repos.auditLogs.insert(auditEntry);
           }
 
-          const auditEntry: AuditLog = {
-            id: `audit_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
-            actorUserId: adminUserId,
-            entityType: 'ADMIT_CARD',
-            entityId: programId,
-            action: 'GENERATE_ADMIT_CARDS',
-            reason: `Batch generated ${generatedCards.length} admit card(s) for Unit ${program.unitCode}.`,
-            beforeSnapshot: JSON.stringify({ existingCount: existingCards.length }),
-            afterSnapshot: JSON.stringify({
-              generatedCount: generatedCards.length,
-              firstRoll: generatedCards[0]?.rollNumber,
-              lastRoll: generatedCards[generatedCards.length - 1]?.rollNumber,
-            }),
-            createdAt: now,
-          };
-          await repos.auditLogs.insert(auditEntry);
+          let seatAssignedCount = 0;
+          let seatPublishedCount = 0;
+          let unseatedApplicantsCount = 0;
+          let neededSeats = 0;
+          let availableSeats = 0;
+          let seatInsufficient = false;
+          let seatMessage: string | undefined;
+
+          if (autoAllocateAndPublish) {
+            const [allSeats, rooms, centers, notifications] = await Promise.all([
+              repos.seatPlans.list(),
+              repos.examRooms.list(),
+              repos.examCenters.list(),
+              repos.notifications.list(),
+            ]);
+
+            const existingProgramSeats = allSeats.filter((s) => s.programId === programId);
+            const otherSeats = allSeats.filter((s) => s.programId !== programId);
+            const allProgramCards = [...existingCards, ...generatedCards].filter((c) =>
+              programAppIds.has(c.applicationId)
+            );
+            const seatedAppIds = new Set(existingProgramSeats.map((s) => s.applicationId));
+            const unseatedCards = allProgramCards.filter(
+              (c) => !seatedAppIds.has(c.applicationId)
+            );
+
+            const centerById = new Map(centers.map((c) => [c.id, c]));
+            const roomById = new Map(rooms.map((r) => [r.id, r]));
+            const targetSlot = normalizeExamSlot(program.examDate, program.examTime);
+            const conflictingRoomIds = new Set(
+              otherSeats
+                .filter((s) => normalizeExamSlot(s.examDate, s.examTime) === targetSlot)
+                .map((s) => s.examRoomId)
+            );
+
+            const eligibleRooms = rooms.filter(
+              (r) =>
+                r.isActive &&
+                Boolean(centerById.get(r.centerId)?.isActive) &&
+                !conflictingRoomIds.has(r.id)
+            );
+
+            const usedRoomSeatKeys = new Set<string>();
+            for (const s of existingProgramSeats) {
+              usedRoomSeatKeys.add(`${s.examRoomId}__${s.seatNumber}`);
+            }
+            for (const s of otherSeats) {
+              if (normalizeExamSlot(s.examDate, s.examTime) === targetSlot) {
+                usedRoomSeatKeys.add(`${s.examRoomId}__${s.seatNumber}`);
+              }
+            }
+
+            const freeSlots: Array<{ room: ExamRoom; center?: ExamCenter; seatNumber: number }> =
+              [];
+            for (const room of eligibleRooms) {
+              const center = centerById.get(room.centerId);
+              for (let seatNum = 1; seatNum <= room.capacity; seatNum += 1) {
+                if (!usedRoomSeatKeys.has(`${room.id}__${seatNum}`)) {
+                  freeSlots.push({ room, center, seatNumber: seatNum });
+                }
+              }
+            }
+            shuffleInPlace(freeSlots);
+
+            neededSeats = unseatedCards.length;
+            availableSeats = freeSlots.length;
+            const assignableCount = Math.min(neededSeats, availableSeats);
+            unseatedApplicantsCount = Math.max(0, neededSeats - assignableCount);
+            seatInsufficient = neededSeats > availableSeats;
+
+            const existingPublishedNotifAppIds = new Set(
+              notifications
+                .filter((n) => n.type === 'seat_plan_published' && n.applicationId)
+                .map((n) => n.applicationId as string)
+            );
+
+            let publishedDraftCount = 0;
+            for (const seat of existingProgramSeats) {
+              if (!seat.isPublished) {
+                publishedDraftCount += 1;
+                await repos.seatPlans.update(seat.id, {
+                  status: 'published',
+                  isPublished: true,
+                  publishedAt: now,
+                });
+                const app = appById.get(seat.applicationId);
+                if (
+                  app &&
+                  (app.status === 'CONFIRMED' || app.status === 'ADMIT_CARD_ISSUED')
+                ) {
+                  await repos.applications.update(app.id, {
+                    status: 'SEAT_ASSIGNED',
+                    updatedAt: now,
+                  });
+                }
+                if (!existingPublishedNotifAppIds.has(seat.applicationId)) {
+                  const applicant = applicantById.get(seat.applicantId);
+                  if (applicant) {
+                    const room = roomById.get(seat.examRoomId);
+                    const center = room ? centerById.get(room.centerId) : undefined;
+                    existingPublishedNotifAppIds.add(seat.applicationId);
+                    await repos.notifications.insert({
+                      id: `notif_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+                      userId: applicant.userId,
+                      applicantId: seat.applicantId,
+                      applicationId: seat.applicationId,
+                      type: 'seat_plan_published',
+                      link: `/applicant/admit-card?applicationId=${encodeURIComponent(
+                        seat.applicationId
+                      )}`,
+                      title: 'Your exam seat is published',
+                      message: `Unit ${program.unitCode} (${program.name}) exam seat is published for ${seat.examDate} at ${seat.examTime}: Seat ${seat.seatNumber} (${
+                        center ? `${center.name}, ` : ''
+                      }${room ? `${room.buildingName} Room ${room.roomNumber}` : 'Assigned Room'}), Roll ${seat.rollNumber}.`,
+                      isRead: false,
+                      createdAt: now,
+                    });
+                  }
+                }
+              }
+            }
+
+            const newlySeatedAppIds = new Set<string>();
+            for (let i = 0; i < assignableCount; i += 1) {
+              const card = unseatedCards[i];
+              const slot = freeSlots[i];
+              const seatRecord: SeatPlan = {
+                id: `seat_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+                cycleId: program.cycleId,
+                programId: program.id,
+                examRoomId: slot.room.id,
+                examDate: program.examDate,
+                examTime: program.examTime,
+                applicantId: card.applicantId,
+                applicationId: card.applicationId,
+                rollNumber: card.rollNumber,
+                seatNumber: slot.seatNumber,
+                status: 'published',
+                publishedAt: now,
+                isPublished: true,
+                ...(card.isDemo ? { isDemo: true } : {}),
+              };
+              await repos.seatPlans.insert(seatRecord);
+              newlySeatedAppIds.add(card.applicationId);
+
+              await repos.applications.update(card.applicationId, {
+                status: 'SEAT_ASSIGNED',
+                updatedAt: now,
+              });
+
+              if (!existingPublishedNotifAppIds.has(card.applicationId)) {
+                const applicant = applicantById.get(card.applicantId);
+                if (applicant) {
+                  existingPublishedNotifAppIds.add(card.applicationId);
+                  await repos.notifications.insert({
+                    id: `notif_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+                    userId: applicant.userId,
+                    applicantId: card.applicantId,
+                    applicationId: card.applicationId,
+                    type: 'seat_plan_published',
+                    link: `/applicant/admit-card?applicationId=${encodeURIComponent(
+                      card.applicationId
+                    )}`,
+                    title: 'Your exam seat is published',
+                    message: `Unit ${program.unitCode} (${program.name}) exam seat is published for ${program.examDate} at ${program.examTime}: Seat ${slot.seatNumber} (${
+                      slot.center ? `${slot.center.name}, ` : ''
+                    }${slot.room.buildingName} Room ${slot.room.roomNumber}), Roll ${card.rollNumber}.`,
+                    isRead: false,
+                    createdAt: now,
+                  });
+                }
+              }
+            }
+
+            for (const card of generatedCards) {
+              if (newlySeatedAppIds.has(card.applicationId)) continue;
+              const app = appById.get(card.applicationId);
+              const applicant = applicantById.get(card.applicantId);
+              if (applicant && app) {
+                await repos.notifications.insert({
+                  id: `notif_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+                  userId: applicant.userId,
+                  applicantId: card.applicantId,
+                  applicationId: card.applicationId,
+                  type: 'admit_card_issued',
+                  link: `/applicant/admit-card?applicationId=${encodeURIComponent(
+                    card.applicationId
+                  )}`,
+                  title: 'Admit card is ready',
+                  message: `Your Admit Card (Roll ${card.rollNumber}) for ${program.name} (${app.applicationNo}) is ready to view and print. Exam seat assignment is pending room capacity.`,
+                  isRead: false,
+                  createdAt: now,
+                });
+              }
+            }
+
+            seatAssignedCount = assignableCount;
+            seatPublishedCount =
+              existingProgramSeats.filter((s) => s.isPublished).length +
+              publishedDraftCount +
+              assignableCount;
+
+            if (assignableCount > 0 || publishedDraftCount > 0) {
+              await repos.auditLogs.insert({
+                id: `audit_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+                actorUserId: adminUserId,
+                entityType: 'SEAT_PLAN',
+                entityId: programId,
+                action: 'PUBLISH_SEAT_PLAN',
+                reason: `Auto-assigned and published ${assignableCount + publishedDraftCount} random seat(s) for Unit ${program.unitCode}.`,
+                beforeSnapshot: JSON.stringify({
+                  existingSeats: existingProgramSeats.length,
+                }),
+                afterSnapshot: JSON.stringify({
+                  isPublished: true,
+                  newlyAssigned: assignableCount,
+                  publishedDrafts: publishedDraftCount,
+                  unseatedApplicantsCount,
+                }),
+                createdAt: now,
+              });
+            }
+
+            if (seatInsufficient && assignableCount === 0 && publishedDraftCount === 0) {
+              seatMessage = `Insufficient seat capacity: ${neededSeats} applicant(s) need seats, but 0 seat(s) are available in active non-conflicting rooms. Admit cards were generated without seats; please add more rooms or capacity.`;
+            } else if (seatInsufficient) {
+              seatMessage = `Insufficient seat capacity: ${neededSeats} applicant(s) needed seats, but only ${availableSeats} seat(s) were available. Randomly assigned & published ${assignableCount} seat(s); ${unseatedApplicantsCount} applicant(s) remain without a seat.`;
+            } else if (assignableCount + publishedDraftCount > 0) {
+              seatMessage = `Randomly allocated and published ${assignableCount + publishedDraftCount} exam seat(s) across active rooms.`;
+            } else if (allProgramCards.length > 0) {
+              seatMessage = `All ${allProgramCards.length} issued admit card(s) already have published seat assignments.`;
+            } else {
+              seatMessage = 'No confirmed applications pending admit cards or seat assignments.';
+            }
+          }
 
           return {
             programId,
@@ -245,6 +512,17 @@ export const serverAdmitCardService = {
             alreadyIssued: skippedAlreadyIssued,
             notConfirmed: skippedNotConfirmed,
             generatedCards,
+            ...(autoAllocateAndPublish
+              ? {
+                  seatAssignedCount,
+                  seatPublishedCount,
+                  unseatedApplicantsCount,
+                  neededSeats,
+                  availableSeats,
+                  seatInsufficient,
+                  seatMessage,
+                }
+              : {}),
           };
         }
       );
@@ -341,7 +619,8 @@ export const serverAdmitCardService = {
 
   async getMyAdmitCard(
     repos: ServerRepositories,
-    applicantId: string
+    applicantId: string,
+    applicationId?: string
   ): Promise<ServerApplicantAdmitCardView> {
     const applicant = await repos.applicants.getById(applicantId);
     if (!applicant) {
@@ -360,11 +639,20 @@ export const serverAdmitCardService = {
       throw notFound('Admit card has not been issued yet.');
     }
 
-    const application = applications[0];
-    const admitCards = await repos.admitCards.find(
-      (c) => c.applicationId === application.id
+    const allAdmitCards = await repos.admitCards.find(
+      (c) => c.applicantId === applicantId
     );
-    const admitCard = admitCards[0];
+
+    const application = applicationId
+      ? applications.find((a) => a.id === applicationId)
+      : applications.find((a) => allAdmitCards.some((c) => c.applicationId === a.id)) ??
+        applications[0];
+
+    if (!application) {
+      throw notFound('Admit card has not been issued yet.');
+    }
+
+    const admitCard = allAdmitCards.find((c) => c.applicationId === application.id);
     if (!admitCard) {
       throw notFound('Admit card has not been issued yet.');
     }
@@ -372,12 +660,7 @@ export const serverAdmitCardService = {
     const [program, cycle, docs, seatPlans] = await Promise.all([
       repos.programs.getById(application.programId),
       repos.cycles.getById(application.cycleId),
-      repos.documents.find(
-        (d) =>
-          d.applicationId === application.id &&
-          d.docType === 'PHOTO' &&
-          d.verificationStatus === 'VERIFIED'
-      ),
+      repos.documents.find((d) => d.applicationId === application.id),
       repos.seatPlans.find(
         (s) => s.applicationId === application.id && s.isPublished === true
       ),
@@ -390,7 +673,12 @@ export const serverAdmitCardService = {
       throw notFound('Admission cycle not found.');
     }
 
-    const photoDoc = docs[0];
+    const photoDoc =
+      docs.find((d) => d.docType === 'PHOTO' && d.verificationStatus === 'VERIFIED') ??
+      docs.find((d) => d.docType === 'PHOTO');
+    const signatureDoc =
+      docs.find((d) => d.docType === 'SIGNATURE' && d.verificationStatus === 'VERIFIED') ??
+      docs.find((d) => d.docType === 'SIGNATURE');
     const photoUrl = photoDoc ? `/api/documents/${photoDoc.id}/file` : null;
 
     let seat: PublishedSeatDetails | null = null;
@@ -426,7 +714,13 @@ export const serverAdmitCardService = {
         applicant.fatherName ||
         applicant.guardianName ||
         '—',
+      motherName:
+        application.formSnapshot?.motherName ||
+        applicant.motherName ||
+        '—',
+      quota: application.formSnapshot?.quota || applicant.quota || 'General',
       photoUrl,
+      signatureDataUrl: signatureDoc?.previewDataUrl,
       instructions: EXAM_INSTRUCTIONS,
       labels: ADMIT_CARD_LABELS,
       seat,

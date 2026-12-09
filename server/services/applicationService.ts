@@ -86,16 +86,44 @@ function applyFormToApplicant(
 }
 
 export const serverApplicationService = {
-  async getMyApplication(
+  async getApplicationsByApplicant(
     repos: ServerRepositories,
     applicantId: string,
     cycleId?: string
-  ): Promise<Application | null> {
+  ): Promise<Application[]> {
     const applications = await repos.applications.find((app) => app.applicantId === applicantId);
     if (cycleId) {
-      return applications.find((app) => app.cycleId === cycleId) ?? null;
+      return applications.filter((app) => app.cycleId === cycleId);
     }
-    return applications[0] ?? null;
+    return applications;
+  },
+
+  async getApplicationByApplicantAndUnit(
+    repos: ServerRepositories,
+    applicantId: string,
+    unitId: string,
+    cycleId?: string
+  ): Promise<Application | null> {
+    const applications = await repos.applications.find((app) => app.applicantId === applicantId);
+    const programs = await repos.programs.list();
+    const normalized = unitId.trim().toUpperCase();
+    const scopedPrograms = cycleId ? programs.filter((p) => p.cycleId === cycleId) : programs;
+    const resolvedProgram =
+      scopedPrograms.find((p) => p.id === unitId) ??
+      scopedPrograms.find((p) => p.unitCode.toUpperCase() === normalized);
+
+    return (
+      applications.find(
+        (app) =>
+          (!cycleId || app.cycleId === cycleId) &&
+          ((app.unitId ?? app.programId) === unitId ||
+            app.programId === unitId ||
+            (resolvedProgram &&
+              (app.programId === resolvedProgram.id ||
+                app.unitId === resolvedProgram.id ||
+                (app.unitId ?? '').toUpperCase() === resolvedProgram.unitCode.toUpperCase())))
+      ) ?? null
+    );
   },
 
   async getApplicationById(
@@ -113,12 +141,30 @@ export const serverApplicationService = {
     return app;
   },
 
+  async createApplication(
+    repos: ServerRepositories,
+    appEnv: AppEnv,
+    applicantId: string,
+    unitId: string,
+    data: { cycleId?: string; zone?: string } = {}
+  ): Promise<Application> {
+    return this.createDraft(
+      repos,
+      appEnv,
+      applicantId,
+      data.cycleId ?? 'cyc_2026_2027',
+      unitId,
+      data.zone ?? ''
+    );
+  },
+
   async createDraft(
     repos: ServerRepositories,
     appEnv: AppEnv,
     applicantId: string,
     cycleId: string,
-    programId: string
+    programId: string,
+    zone = ''
   ): Promise<Application> {
     return withTransactionLock([`application:applicant:${applicantId}`, 'applications:seq'], async () => {
       return repos.store.withSnapshotRollback(['applications'], async () => {
@@ -131,20 +177,31 @@ export const serverApplicationService = {
           );
         }
 
+        const programs = await repos.programs.list();
+        const normalized = programId.trim().toUpperCase();
+        const program =
+          programs.find((p) => p.id === programId && p.cycleId === cycleId) ??
+          programs.find(
+            (p) => p.cycleId === cycleId && p.unitCode.toUpperCase() === normalized
+          );
+        if (!program || program.cycleId !== cycleId) {
+          throw notFound('Selected admission unit was not found in this cycle.');
+        }
+
         const allApps = await repos.applications.list();
         const duplicate = allApps.find(
-          (app) => app.applicantId === applicantId && app.cycleId === cycleId
+          (app) =>
+            app.applicantId === applicantId &&
+            app.cycleId === cycleId &&
+            (app.programId === program.id ||
+              app.unitId === program.id ||
+              (app.unitId ?? '').toUpperCase() === program.unitCode.toUpperCase())
         );
         if (duplicate) {
           throw conflict(
-            'You already have an application for this admission cycle (one application per applicant per cycle).',
+            `You have already applied to Unit ${program.unitCode} (${program.name}). Only one application per unit is allowed.`,
             'DUPLICATE_APPLICATION'
           );
-        }
-
-        const program = await repos.programs.getById(programId);
-        if (!program || program.cycleId !== cycleId) {
-          throw notFound('Selected admission unit was not found in this cycle.');
         }
 
         const evaluation = await academicVerificationService.evaluateEligibilityForApplicant(
@@ -153,7 +210,7 @@ export const serverApplicationService = {
           applicantId,
           { cycleId }
         );
-        const unitEval = evaluation.results.find((r) => r.program.id === programId);
+        const unitEval = evaluation.results.find((r) => r.program.id === program.id);
         if (!unitEval || !unitEval.eligible) {
           throw badRequest(
             `You are not eligible for Unit ${program.unitCode}: ${(
@@ -173,11 +230,14 @@ export const serverApplicationService = {
           id: `app_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
           applicantId,
           cycleId,
-          programId,
+          programId: program.id,
+          unitId: program.id,
+          zone,
           applicationNo: generateApplicationNo(allApps, cycle),
           status: 'DRAFT',
           eligibilityStatus: 'ELIGIBLE',
           formSnapshot: buildInitialFormSnapshot(applicant),
+          createdAt: now,
           updatedAt: now,
         };
 
@@ -219,6 +279,23 @@ export const serverApplicationService = {
         throw notFound('Selected admission unit was not found in this cycle.');
       }
 
+      const applicantApps = await repos.applications.find(
+        (a) => a.applicantId === applicantId && a.cycleId === existing.cycleId
+      );
+      const conflictingApp = applicantApps.find(
+        (a) =>
+          a.id !== applicationId &&
+          (a.programId === programId ||
+            a.unitId === programId ||
+            (a.unitId ?? '').toUpperCase() === program.unitCode.toUpperCase())
+      );
+      if (conflictingApp) {
+        throw conflict(
+          `You have already applied to Unit ${program.unitCode} (${program.name}).`,
+          'DUPLICATE_APPLICATION'
+        );
+      }
+
       const evaluation = await academicVerificationService.evaluateEligibilityForApplicant(
         repos,
         appEnv,
@@ -237,6 +314,7 @@ export const serverApplicationService = {
 
       return repos.applications.update(applicationId, {
         programId,
+        unitId: program.id,
         eligibilityStatus: 'ELIGIBLE',
         updatedAt: new Date().toISOString(),
       });

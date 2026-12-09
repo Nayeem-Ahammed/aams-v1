@@ -233,7 +233,7 @@ export function getNextAction(
       return {
         label: 'Upload Photo & Signature',
         to: '/applicant/documents',
-        description: 'Upload your 300×300 photo and 20×100 signature and submit.',
+        description: 'Upload your 300×300 photo and 100×20 signature and submit.',
       };
     case 'DOCUMENTS_VERIFIED':
     case 'PAYMENT_PENDING':
@@ -295,28 +295,141 @@ function buildInitialFormSnapshot(applicant: Applicant): ApplicationFormData {
   };
 }
 
+export interface CreateApplicationInput extends Partial<ApplicationFormData> {
+  cycleId?: string;
+  programId?: string;
+  zone?: string;
+  status?: Application['status'];
+  formSnapshot?: ApplicationFormData;
+  requireAcademicRecord?: boolean;
+}
+
+function resolveUnitProgram(
+  programs: Program[],
+  unitId: string,
+  cycleId?: string
+): Program | undefined {
+  const normalized = unitId.trim().toUpperCase();
+  const scoped = cycleId ? programs.filter((p) => p.cycleId === cycleId) : programs;
+  return (
+    scoped.find((p) => p.id === unitId) ??
+    scoped.find((p) => p.unitCode.toUpperCase() === normalized) ??
+    programs.find((p) => p.id === unitId) ??
+    programs.find((p) => p.unitCode.toUpperCase() === normalized)
+  );
+}
+
+function matchesApplicationUnit(
+  app: Application,
+  unitId: string,
+  resolvedProgram?: Program
+): boolean {
+  const normalized = unitId.trim().toUpperCase();
+  const appUnit = (app.unitId ?? app.programId).trim();
+  if (appUnit === unitId || app.programId === unitId) {
+    return true;
+  }
+  if (appUnit.toUpperCase() === normalized || app.programId.toUpperCase() === normalized) {
+    return true;
+  }
+  if (resolvedProgram) {
+    if (
+      app.programId === resolvedProgram.id ||
+      appUnit === resolvedProgram.id ||
+      appUnit.toUpperCase() === resolvedProgram.unitCode.toUpperCase()
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function mergeApplicationFormData(
+  base: ApplicationFormData,
+  data?: CreateApplicationInput
+): ApplicationFormData {
+  if (data?.formSnapshot) {
+    return data.formSnapshot;
+  }
+  if (!data) {
+    return base;
+  }
+  return {
+    dateOfBirth: data.dateOfBirth ?? base.dateOfBirth,
+    gender: data.gender ?? base.gender,
+    nationality: data.nationality ?? base.nationality,
+    religion: data.religion ?? base.religion,
+    bloodGroup: data.bloodGroup ?? base.bloodGroup,
+    fatherName: data.fatherName ?? base.fatherName,
+    motherName: data.motherName ?? base.motherName,
+    guardianPhone: data.guardianPhone ?? base.guardianPhone,
+    guardianOccupation: data.guardianOccupation ?? base.guardianOccupation,
+    presentAddress: data.presentAddress ?? base.presentAddress,
+    permanentAddress: data.permanentAddress ?? base.permanentAddress,
+    sameAsPresentAddress: data.sameAsPresentAddress ?? base.sameAsPresentAddress,
+    district: data.district ?? base.district,
+    quota: data.quota ?? base.quota,
+  };
+}
+
 export const applicationService = {
-  async getMyApplication(applicantId: string, cycleId?: string): Promise<Application | null> {
+  async getApplicationsByApplicant(
+    applicantId: string,
+    cycleId?: string
+  ): Promise<Application[]> {
     if (isApiMode()) {
       const query = cycleId ? `?cycleId=${encodeURIComponent(cycleId)}` : '';
-      const res = await apiRequest<{ application: Application | null }>(
-        `/api/applicant/application${query}`
+      const res = await apiRequest<{ applications: Application[] }>(
+        `/api/applicant/applications${query}`
       );
-      return res.application;
+      return res.applications;
     }
 
     initializeSeedData();
     await simulatedDelay(80);
     assertApplicantOwnership(applicantId);
     const applications = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS);
-    if (cycleId) {
+    return applications.filter(
+      (app) => app.applicantId === applicantId && (!cycleId || app.cycleId === cycleId)
+    );
+  },
+
+  async getApplicationByApplicantAndUnit(
+    applicantId: string,
+    unitId: string,
+    cycleId?: string
+  ): Promise<Application | null> {
+    if (isApiMode()) {
+      const queryParams = new URLSearchParams();
+      if (cycleId) queryParams.set('cycleId', cycleId);
+      const query = queryParams.toString() ? `?${queryParams.toString()}` : '';
+      const [appsRes, programsRes] = await Promise.all([
+        apiRequest<{ applications: Application[] }>(`/api/applicant/applications${query}`),
+        apiRequest<{ programs: Program[] }>('/api/programs').catch(() => ({ programs: [] })),
+      ]);
+      const resolvedProgram = resolveUnitProgram(programsRes.programs, unitId, cycleId);
       return (
-        applications.find(
-          (app) => app.applicantId === applicantId && app.cycleId === cycleId
+        appsRes.applications.find((app) =>
+          matchesApplicationUnit(app, unitId, resolvedProgram)
         ) ?? null
       );
     }
-    return applications.find((app) => app.applicantId === applicantId) ?? null;
+
+    initializeSeedData();
+    await simulatedDelay(60);
+    assertApplicantOwnership(applicantId);
+    const applications = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS);
+    const programs = getCollection<Program>(AAMS_STORAGE_KEYS.PROGRAMS);
+    const resolvedProgram = resolveUnitProgram(programs, unitId, cycleId);
+
+    return (
+      applications.find(
+        (app) =>
+          app.applicantId === applicantId &&
+          (!cycleId || app.cycleId === cycleId) &&
+          matchesApplicationUnit(app, unitId, resolvedProgram)
+      ) ?? null
+    );
   },
 
   async getApplicationById(applicationId: string): Promise<Application | null> {
@@ -349,6 +462,154 @@ export const applicationService = {
     return applications.filter((app) => app.cycleId === cycleId);
   },
 
+  async createApplication(
+    applicantId: string,
+    unitId: string,
+    data: CreateApplicationInput = {}
+  ): Promise<Application> {
+    if (!unitId || !unitId.trim()) {
+      throw new Error('Unit ID is required.');
+    }
+
+    if (isApiMode()) {
+      const cyclesRes = !data.cycleId
+        ? await apiRequest<{ cycles: AdmissionCycle[] }>('/api/cycles').catch(() => ({
+            cycles: [],
+          }))
+        : null;
+      const targetCycleId =
+        data.cycleId ??
+        cyclesRes?.cycles.find((c) => c.status === 'OPEN')?.id ??
+        cyclesRes?.cycles[0]?.id ??
+        'cyc_2026_2027';
+
+      let targetProgramId = data.programId ?? unitId;
+      const programsRes = await apiRequest<{ programs: Program[] }>(
+        `/api/programs?cycleId=${encodeURIComponent(targetCycleId)}`
+      ).catch(() => ({ programs: [] }));
+      const resolvedProgram = resolveUnitProgram(programsRes.programs, unitId, targetCycleId);
+      if (resolvedProgram) {
+        targetProgramId = resolvedProgram.id;
+      }
+
+      const res = await apiRequest<{ application: Application }>(
+        '/api/applicant/application/draft',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            cycleId: targetCycleId,
+            programId: targetProgramId,
+            zone: data.zone,
+          }),
+        }
+      );
+      return res.application;
+    }
+
+    initializeSeedData();
+    await simulatedDelay(140);
+    assertApplicantOwnership(applicantId);
+
+    const cycles = getCollection<AdmissionCycle>(AAMS_STORAGE_KEYS.CYCLES);
+    const cycle = data.cycleId
+      ? cycles.find((c) => c.id === data.cycleId) ?? null
+      : cycles.find((c) => c.status === 'OPEN') ?? cycles[0] ?? null;
+
+    if (data.cycleId || cycle) {
+      const windowCheck = isCycleOpenForApplication(cycle);
+      if (!windowCheck.open || !cycle) {
+        throw new Error(windowCheck.reason ?? 'Admission cycle is not open.');
+      }
+    }
+
+    const programs = getCollection<Program>(AAMS_STORAGE_KEYS.PROGRAMS);
+    const targetUnitOrProgramId = data.programId ?? unitId;
+    const program = resolveUnitProgram(programs, targetUnitOrProgramId, cycle?.id);
+    if (data.requireAcademicRecord && (!program || (cycle && program.cycleId !== cycle.id))) {
+      throw new Error('Selected admission unit was not found in this cycle.');
+    }
+
+    const applications = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS);
+    const duplicate = applications.find(
+      (app) =>
+        app.applicantId === applicantId &&
+        (!cycle || !app.cycleId || app.cycleId === cycle.id) &&
+        matchesApplicationUnit(app, unitId, program)
+    );
+    if (duplicate) {
+      throw new Error(
+        `You have already applied to ${
+          program ? `Unit ${program.unitCode} (${program.name})` : `unit ${unitId}`
+        }. Only one application per unit is allowed.`
+      );
+    }
+
+    const records = getCollection<AcademicRecord>(AAMS_STORAGE_KEYS.ACADEMIC_RECORDS);
+    const academicRecord = records.find((r) => r.applicantId === applicantId);
+    if (data.requireAcademicRecord && !academicRecord) {
+      throw new Error('Please save your academic information before starting an application.');
+    }
+
+    if (academicRecord && program) {
+      const eligibility = evaluateEligibility(academicRecord, program);
+      if (!eligibility.eligible) {
+        throw new Error(
+          `You are not eligible for Unit ${program.unitCode}: ${eligibility.reasons.join(' ')}`
+        );
+      }
+    }
+
+    const applicants = getCollection<Applicant>(AAMS_STORAGE_KEYS.APPLICANTS);
+    const applicant = applicants.find((a) => a.id === applicantId);
+    if (data.requireAcademicRecord && !applicant) {
+      throw new Error('Applicant record not found.');
+    }
+
+    const now = new Date().toISOString();
+    const resolvedUnitId = program?.id ?? unitId;
+    const resolvedProgramId = program?.id ?? data.programId ?? unitId;
+    const baseForm: ApplicationFormData = applicant
+      ? buildInitialFormSnapshot(applicant)
+      : {
+          dateOfBirth: '',
+          gender: '',
+          nationality: 'Bangladeshi',
+          religion: '',
+          bloodGroup: '',
+          fatherName: '',
+          motherName: '',
+          guardianPhone: '',
+          guardianOccupation: '',
+          presentAddress: '',
+          permanentAddress: '',
+          sameAsPresentAddress: false,
+          district: '',
+          quota: 'None',
+        };
+
+    const newApplication: Application = {
+      id: `app_${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${Math.random()
+        .toString(36)
+        .slice(2, 4)}`,
+      applicantId,
+      cycleId: cycle?.id ?? data.cycleId ?? '',
+      programId: resolvedProgramId,
+      unitId: resolvedUnitId,
+      zone: data.zone ?? '',
+      applicationNo: cycle
+        ? generateApplicationNo(applications, cycle)
+        : `AAMS-${new Date().getFullYear()}-${String(applications.length + 1).padStart(6, '0')}`,
+      status: data.status ?? 'DRAFT',
+      eligibilityStatus: 'ELIGIBLE',
+      formSnapshot: mergeApplicationFormData(baseForm, data),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    setCollection(AAMS_STORAGE_KEYS.APPLICATIONS, [...applications, newApplication]);
+    return newApplication;
+  },
+
   async createDraft(
     applicantId: string,
     cycleId: string,
@@ -365,67 +626,11 @@ export const applicationService = {
       return res.application;
     }
 
-    initializeSeedData();
-    await simulatedDelay(140);
-    assertApplicantOwnership(applicantId);
-
-    const cycles = getCollection<AdmissionCycle>(AAMS_STORAGE_KEYS.CYCLES);
-    const cycle = cycles.find((c) => c.id === cycleId) ?? null;
-    const windowCheck = isCycleOpenForApplication(cycle);
-    if (!windowCheck.open || !cycle) {
-      throw new Error(windowCheck.reason ?? 'Admission cycle is not open.');
-    }
-
-    const applications = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS);
-    const duplicate = applications.find(
-      (app) => app.applicantId === applicantId && app.cycleId === cycleId
-    );
-    if (duplicate) {
-      throw new Error(
-        'You already have an application for this admission cycle (one application per applicant per cycle).'
-      );
-    }
-
-    const programs = getCollection<Program>(AAMS_STORAGE_KEYS.PROGRAMS);
-    const program = programs.find((p) => p.id === programId && p.cycleId === cycleId);
-    if (!program) {
-      throw new Error('Selected admission unit was not found in this cycle.');
-    }
-
-    const records = getCollection<AcademicRecord>(AAMS_STORAGE_KEYS.ACADEMIC_RECORDS);
-    const academicRecord = records.find((r) => r.applicantId === applicantId);
-    if (!academicRecord) {
-      throw new Error('Please save your academic information before starting an application.');
-    }
-
-    const eligibility = evaluateEligibility(academicRecord, program);
-    if (!eligibility.eligible) {
-      throw new Error(
-        `You are not eligible for Unit ${program.unitCode}: ${eligibility.reasons.join(' ')}`
-      );
-    }
-
-    const applicants = getCollection<Applicant>(AAMS_STORAGE_KEYS.APPLICANTS);
-    const applicant = applicants.find((a) => a.id === applicantId);
-    if (!applicant) {
-      throw new Error('Applicant record not found.');
-    }
-
-    const now = new Date().toISOString();
-    const newApplication: Application = {
-      id: `app_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      applicantId,
+    return applicationService.createApplication(applicantId, programId, {
       cycleId,
       programId,
-      applicationNo: generateApplicationNo(applications, cycle),
-      status: 'DRAFT',
-      eligibilityStatus: 'ELIGIBLE',
-      formSnapshot: buildInitialFormSnapshot(applicant),
-      updatedAt: now,
-    };
-
-    setCollection(AAMS_STORAGE_KEYS.APPLICATIONS, [...applications, newApplication]);
-    return newApplication;
+      requireAcademicRecord: true,
+    });
   },
 
   async changeDraftProgram(applicationId: string, programId: string): Promise<Application> {
@@ -468,6 +673,19 @@ export const applicationService = {
       throw new Error('Selected admission unit was not found in this cycle.');
     }
 
+    const conflictingUnitApp = applications.find(
+      (a) =>
+        a.id !== applicationId &&
+        a.applicantId === existing.applicantId &&
+        a.cycleId === existing.cycleId &&
+        matchesApplicationUnit(a, programId, program)
+    );
+    if (conflictingUnitApp) {
+      throw new Error(
+        `You have already applied to Unit ${program.unitCode} (${program.name}).`
+      );
+    }
+
     const records = getCollection<AcademicRecord>(AAMS_STORAGE_KEYS.ACADEMIC_RECORDS);
     const academicRecord = records.find((r) => r.applicantId === existing.applicantId);
     if (!academicRecord) {
@@ -484,6 +702,7 @@ export const applicationService = {
     const updated: Application = {
       ...existing,
       programId,
+      unitId: program.id,
       eligibilityStatus: 'ELIGIBLE',
       updatedAt: new Date().toISOString(),
     };
@@ -731,3 +950,11 @@ export const applicationService = {
     return updatedApp;
   },
 };
+
+export const getApplicationsByApplicant =
+  applicationService.getApplicationsByApplicant.bind(applicationService);
+export const getApplicationByApplicantAndUnit =
+  applicationService.getApplicationByApplicantAndUnit.bind(applicationService);
+export const createApplication =
+  applicationService.createApplication.bind(applicationService);
+

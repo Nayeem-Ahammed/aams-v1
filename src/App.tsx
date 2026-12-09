@@ -31,6 +31,7 @@ import { ApplicantSeatPlanPage } from './pages/applicant/ApplicantSeatPlanPage';
 import { ApplicantResultPage } from './pages/applicant/ApplicantResultPage';
 import { ApplicantStatusPage } from './pages/applicant/ApplicantStatusPage';
 import { ApplicantNoticesPage } from './pages/applicant/ApplicantNoticesPage';
+import { ApplicantNotificationsPage } from './pages/applicant/ApplicantNotificationsPage';
 import { ApplicantSupportPage } from './pages/applicant/ApplicantSupportPage';
 
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
@@ -136,6 +137,7 @@ export default function App() {
           <Route path="seat-plan" element={<ApplicantSeatPlanPage />} />
           <Route path="result" element={<ApplicantResultPage />} />
           <Route path="notices" element={<ApplicantNoticesPage />} />
+          <Route path="notifications" element={<ApplicantNotificationsPage />} />
           <Route path="support" element={<ApplicantSupportPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

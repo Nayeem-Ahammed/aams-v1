@@ -124,7 +124,15 @@ export interface ProgramAllocationStatus {
   seatsAllocatedCount: number;
   cardsWithoutSeatsCount: number;
   isPublished: boolean;
+  status: 'draft' | 'published';
+  publishedAt?: string;
   allocationState: 'NOT_ALLOCATED' | 'ALLOCATED' | 'PUBLISHED';
+}
+
+function isSeatPublished(seat: SeatPlan): boolean {
+  if (seat.status === 'draft') return false;
+  if (seat.status === 'published') return true;
+  return seat.isPublished === true;
 }
 
 function normalizeSlot(examDate: string, examTime: string): string {
@@ -244,7 +252,7 @@ function evaluateAllocationPlan(
     (s) => s.programId === program.id
   );
   const hasExistingAllocation = existingProgramSeats.length > 0;
-  const alreadyPublished = existingProgramSeats.some((s) => s.isPublished);
+  const alreadyPublished = existingProgramSeats.some((s) => isSeatPublished(s));
 
   const targetSlot = normalizeSlot(program.examDate, program.examTime);
   const conflicts: RoomSlotConflict[] = [];
@@ -474,15 +482,18 @@ export const seatPlanService = {
       (s) => s.programId !== programId
     );
 
-    // Enforce UNIQUE (examRoomId, examDate, examTime, seatNumber) & UNIQUE (cycleId, applicantId)
+    // Enforce UNIQUE (examRoomId, examDate, examTime, seatNumber) & UNIQUE (programId, applicantId) / applicationId
     const usedRoomSlotSeat = new Set(
       remainingSeats.map(
         (s) =>
           `${s.examRoomId}__${normalizeSlot(s.examDate, s.examTime)}__${s.seatNumber}`
       )
     );
-    const usedCycleApplicant = new Set(
-      remainingSeats.map((s) => `${s.cycleId}__${s.applicantId}`)
+    const usedProgramApplicant = new Set(
+      remainingSeats.map((s) => `${s.programId}__${s.applicantId}`)
+    );
+    const usedApplicationIds = new Set(
+      remainingSeats.map((s) => s.applicationId)
     );
 
     const newSeats: SeatPlan[] = [];
@@ -505,13 +516,14 @@ export const seatPlanService = {
         }
         usedRoomSlotSeat.add(roomSlotSeatKey);
 
-        const cycleApplicantKey = `${program.cycleId}__${card.applicantId}`;
-        if (usedCycleApplicant.has(cycleApplicantKey)) {
+        const programApplicantKey = `${program.id}__${card.applicantId}`;
+        if (usedProgramApplicant.has(programApplicantKey) || usedApplicationIds.has(card.applicationId)) {
           throw new Error(
-            `Applicant ${card.applicantId} already has a seat assignment in this cycle.`
+            `Applicant ${card.applicantId} already has a seat assignment for Unit ${program.unitCode}.`
           );
         }
-        usedCycleApplicant.add(cycleApplicantKey);
+        usedProgramApplicant.add(programApplicantKey);
+        usedApplicationIds.add(card.applicationId);
 
         newSeats.push({
           id: `seat_${Date.now()}_${cardCursor}_${Math.random()
@@ -526,6 +538,7 @@ export const seatPlanService = {
           applicationId: card.applicationId,
           rollNumber: card.rollNumber,
           seatNumber: seatNum,
+          status: 'draft',
           isPublished: false,
           ...(card.isDemo ? { isDemo: true } : {}),
         });
@@ -604,9 +617,9 @@ export const seatPlanService = {
     const seatPlans = getCollection<SeatPlan>(AAMS_STORAGE_KEYS.SEAT_PLANS);
     const programSeats = seatPlans.filter((s) => s.programId === programId);
     if (programSeats.length === 0) {
-      throw new Error('No seat allocation found for this unit. Allocate seats first.');
+      throw new Error('No seat assignments found for this seat plan. Allocate seats first.');
     }
-    if (programSeats.every((s) => s.isPublished)) {
+    if (programSeats.every((s) => isSeatPublished(s))) {
       throw new Error('Seat plan for this unit is already published.');
     }
 
@@ -624,8 +637,10 @@ export const seatPlanService = {
     const seatByAppId = new Map(programSeats.map((s) => [s.applicationId, s]));
     const now = new Date().toISOString();
 
-    const nextSeats = seatPlans.map((s) =>
-      s.programId === programId ? { ...s, isPublished: true } : s
+    const nextSeats: SeatPlan[] = seatPlans.map((s) =>
+      s.programId === programId
+        ? { ...s, status: 'published' as const, isPublished: true, publishedAt: now }
+        : s
     );
 
     const nextApplications = applications.map((app) => {
@@ -640,20 +655,34 @@ export const seatPlanService = {
       return app;
     });
 
+    const existingPublishedNotifAppIds = new Set(
+      notifications
+        .filter((n) => n.type === 'seat_plan_published' && n.applicationId)
+        .map((n) => n.applicationId as string)
+    );
+
     const newNotifications: Notification[] = [];
     for (let idx = 0; idx < programSeats.length; idx += 1) {
       const seat = programSeats[idx];
+      if (existingPublishedNotifAppIds.has(seat.applicationId)) {
+        continue;
+      }
       const applicant = applicantById.get(seat.applicantId);
       if (!applicant) continue;
       const room = roomById.get(seat.examRoomId);
       const center = room ? centerById.get(room.centerId) : undefined;
+      existingPublishedNotifAppIds.add(seat.applicationId);
       newNotifications.push({
         id: `notif_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
         userId: applicant.userId,
+        applicantId: seat.applicantId,
+        applicationId: seat.applicationId,
+        type: 'seat_plan_published',
+        link: `/applicant/admit-card?applicationId=${encodeURIComponent(seat.applicationId)}`,
         title: 'Your exam seat is published',
-        message: `Seat ${seat.seatNumber} (${
+        message: `Unit ${program.unitCode} (${program.name}) exam seat is published for ${seat.examDate} at ${seat.examTime}: Seat ${seat.seatNumber} (${
           center ? `${center.name}, ` : ''
-        }${room ? `${room.buildingName} Room ${room.roomNumber}` : 'Assigned Room'}) is published for Roll ${seat.rollNumber} on ${seat.examDate} at ${seat.examTime}.`,
+        }${room ? `${room.buildingName} Room ${room.roomNumber}` : 'Assigned Room'}), Roll ${seat.rollNumber}.`,
         isRead: false,
         createdAt: now,
       });
@@ -666,9 +695,11 @@ export const seatPlanService = {
       entityId: programId,
       action: 'PUBLISH_SEAT_PLAN',
       reason: `Published seat plan for Unit ${program.unitCode} (${programSeats.length} seats).`,
-      beforeSnapshot: JSON.stringify({ isPublished: false }),
+      beforeSnapshot: JSON.stringify({ status: 'draft', isPublished: false }),
       afterSnapshot: JSON.stringify({
+        status: 'published',
         isPublished: true,
+        publishedAt: now,
         publishedCount: programSeats.length,
       }),
       createdAt: now,
@@ -683,6 +714,10 @@ export const seatPlanService = {
       },
       { key: AAMS_STORAGE_KEYS.AUDIT_LOGS, value: [auditEntry, ...auditLogs] },
     ]);
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('aams-notifications-updated'));
+    }
 
     return {
       programId,
@@ -730,7 +765,7 @@ export const seatPlanService = {
 
     const seatPlans = getCollection<SeatPlan>(AAMS_STORAGE_KEYS.SEAT_PLANS);
     const programSeats = seatPlans.filter((s) => s.programId === programId);
-    if (programSeats.length === 0 || !programSeats.some((s) => s.isPublished)) {
+    if (programSeats.length === 0 || !programSeats.some((s) => isSeatPublished(s))) {
       throw new Error('No published seat plan found for this unit.');
     }
 
@@ -739,8 +774,10 @@ export const seatPlanService = {
     const seatAppIds = new Set(programSeats.map((s) => s.applicationId));
     const now = new Date().toISOString();
 
-    const nextSeats = seatPlans.map((s) =>
-      s.programId === programId ? { ...s, isPublished: false } : s
+    const nextSeats: SeatPlan[] = seatPlans.map((s) =>
+      s.programId === programId
+        ? { ...s, status: 'draft' as const, isPublished: false, publishedAt: undefined }
+        : s
     );
 
     const nextApplications = applications.map((app) => {
@@ -763,10 +800,11 @@ export const seatPlanService = {
       action: 'UNPUBLISH_SEAT_PLAN',
       reason: trimmedReason,
       beforeSnapshot: JSON.stringify({
+        status: 'published',
         isPublished: true,
         seatsCount: programSeats.length,
       }),
-      afterSnapshot: JSON.stringify({ isPublished: false }),
+      afterSnapshot: JSON.stringify({ status: 'draft', isPublished: false }),
       createdAt: now,
     };
 
@@ -847,7 +885,7 @@ export const seatPlanService = {
         roomNumber: room?.roomNumber ?? '—',
         floor: room?.floor ?? '—',
         seatNumber: seat.seatNumber,
-        isPublished: seat.isPublished,
+        isPublished: isSeatPublished(seat),
       };
 
       if (search) {
@@ -868,9 +906,10 @@ export const seatPlanService = {
     );
   },
 
-  async getMySeat(applicantId: string): Promise<ApplicantSeatView> {
+  async getMySeat(applicantId: string, applicationId?: string): Promise<ApplicantSeatView> {
     if (isApiMode()) {
-      return apiRequest<ApplicantSeatView>('/api/applicant/seat-plan');
+      const qs = applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : '';
+      return apiRequest<ApplicantSeatView>(`/api/applicant/seat-plan${qs}`);
     }
 
     initializeSeedData();
@@ -890,15 +929,38 @@ export const seatPlanService = {
       };
     }
 
-    const application = applications[0];
     const programs = getCollection<Program>(AAMS_STORAGE_KEYS.PROGRAMS);
-    const program = programs.find((p) => p.id === application.programId) ?? null;
-
     const admitCards = getCollection<AdmitCard>(AAMS_STORAGE_KEYS.ADMIT_CARDS);
+    const seatPlans = getCollection<SeatPlan>(AAMS_STORAGE_KEYS.SEAT_PLANS);
+    const rooms = getCollection<ExamRoom>(AAMS_STORAGE_KEYS.EXAM_ROOMS);
+    const centers = getCollection<ExamCenter>(AAMS_STORAGE_KEYS.EXAM_CENTERS);
+
+    const application = applicationId
+      ? applications.find((a) => a.id === applicationId) ?? null
+      : applications.find((a) =>
+          seatPlans.some((s) => s.applicationId === a.id && isSeatPublished(s))
+        ) ??
+        applications.find((a) => admitCards.some((c) => c.applicationId === a.id)) ??
+        applications[0];
+
+    if (!application) {
+      return {
+        state: 'LOCKED',
+        application: null,
+        program: null,
+        admitCard: null,
+        seat: null,
+      };
+    }
+
+    const program = programs.find((p) => p.id === application.programId) ?? null;
     const admitCard =
       admitCards.find((c) => c.applicationId === application.id) ?? null;
+    const seatPlan = seatPlans.find(
+      (s) => s.applicationId === application.id && isSeatPublished(s)
+    );
 
-    if (!admitCard) {
+    if (!admitCard && !seatPlan) {
       return {
         state: 'LOCKED',
         application,
@@ -907,11 +969,6 @@ export const seatPlanService = {
         seat: null,
       };
     }
-
-    const seatPlans = getCollection<SeatPlan>(AAMS_STORAGE_KEYS.SEAT_PLANS);
-    const seatPlan = seatPlans.find(
-      (s) => s.applicationId === application.id && s.isPublished === true
-    );
 
     if (!seatPlan) {
       return {
@@ -923,9 +980,7 @@ export const seatPlanService = {
       };
     }
 
-    const rooms = getCollection<ExamRoom>(AAMS_STORAGE_KEYS.EXAM_ROOMS);
     const room = rooms.find((r) => r.id === seatPlan.examRoomId);
-    const centers = getCollection<ExamCenter>(AAMS_STORAGE_KEYS.EXAM_CENTERS);
     const center = room
       ? centers.find((c) => c.id === room.centerId)
       : undefined;
@@ -948,6 +1003,79 @@ export const seatPlanService = {
         examTime: seatPlan.examTime,
       },
     };
+  },
+
+  async getMySeats(applicantId: string): Promise<ApplicantSeatView[]> {
+    if (isApiMode()) {
+      const single = await this.getMySeat(applicantId).catch(() => null);
+      return single && single.application ? [single] : [];
+    }
+
+    initializeSeedData();
+    await simulatedDelay(70);
+    assertApplicantOwnership(applicantId);
+
+    const applications = getCollection<Application>(AAMS_STORAGE_KEYS.APPLICATIONS).filter(
+      (a) => a.applicantId === applicantId
+    );
+    const programs = getCollection<Program>(AAMS_STORAGE_KEYS.PROGRAMS);
+    const admitCards = getCollection<AdmitCard>(AAMS_STORAGE_KEYS.ADMIT_CARDS);
+    const seatPlans = getCollection<SeatPlan>(AAMS_STORAGE_KEYS.SEAT_PLANS);
+    const rooms = getCollection<ExamRoom>(AAMS_STORAGE_KEYS.EXAM_ROOMS);
+    const centers = getCollection<ExamCenter>(AAMS_STORAGE_KEYS.EXAM_CENTERS);
+
+    return applications.map((application) => {
+      const program = programs.find((p) => p.id === application.programId) ?? null;
+      const admitCard =
+        admitCards.find((c) => c.applicationId === application.id) ?? null;
+      const seatPlan = seatPlans.find(
+        (s) => s.applicationId === application.id && isSeatPublished(s)
+      );
+
+      if (!admitCard && !seatPlan) {
+        return {
+          state: 'LOCKED',
+          application,
+          program,
+          admitCard: null,
+          seat: null,
+        };
+      }
+
+      if (!seatPlan) {
+        return {
+          state: 'NOT_PUBLISHED',
+          application,
+          program,
+          admitCard,
+          seat: null,
+        };
+      }
+
+      const room = rooms.find((r) => r.id === seatPlan.examRoomId);
+      const center = room
+        ? centers.find((c) => c.id === room.centerId)
+        : undefined;
+
+      return {
+        state: 'PUBLISHED',
+        application,
+        program,
+        admitCard,
+        seat: {
+          centerName: center?.name ?? 'Exam Center',
+          centerCode: center?.code ?? '—',
+          centerAddress: center?.address ?? '—',
+          buildingName: room?.buildingName ?? '—',
+          roomNumber: room?.roomNumber ?? '—',
+          floor: room?.floor ?? '—',
+          seatNumber: seatPlan.seatNumber,
+          rollNumber: seatPlan.rollNumber,
+          examDate: seatPlan.examDate,
+          examTime: seatPlan.examTime,
+        },
+      };
+    });
   },
 
   async getAllocationStatus(programId: string): Promise<ProgramAllocationStatus> {
@@ -987,7 +1115,10 @@ export const seatPlanService = {
     ).length;
 
     const isPublished =
-      programSeats.length > 0 && programSeats.every((s) => s.isPublished);
+      programSeats.length > 0 && programSeats.every((s) => isSeatPublished(s));
+    const publishedAt = isPublished
+      ? programSeats.find((s) => typeof s.publishedAt === 'string')?.publishedAt
+      : undefined;
     const allocationState: ProgramAllocationStatus['allocationState'] = isPublished
       ? 'PUBLISHED'
       : programSeats.length > 0
@@ -1001,6 +1132,8 @@ export const seatPlanService = {
       seatsAllocatedCount: programSeats.length,
       cardsWithoutSeatsCount,
       isPublished,
+      status: isPublished ? 'published' : 'draft',
+      publishedAt,
       allocationState,
     };
   },

@@ -142,6 +142,7 @@ const updateRoomSchema = z
 const generateAdmitCardsSchema = z
   .object({
     programId: z.string().min(1, 'Program ID is required.'),
+    autoAllocateAndPublish: z.boolean().optional(),
   })
   .strict();
 
@@ -724,7 +725,8 @@ export function createAdminRouter(repos: ServerRepositories, appEnv: AppEnv): Ro
         const result = await serverAdmitCardService.generateAdmitCards(
           repos,
           body.programId,
-          req.user!.id
+          req.user!.id,
+          { autoAllocateAndPublish: body.autoAllocateAndPublish }
         );
         res.json(result);
       } catch (error) {

@@ -485,7 +485,7 @@ export function AdminSeatPlanPage() {
     }
   };
 
-  // Admit card batch generation handler
+  // Admit card batch generation handler (auto-assigns random seats & publishes seat plan)
   const handleConfirmGenerateAdmitCards = async () => {
     if (!selectedProgramId) return;
     setGeneratingCards(true);
@@ -494,13 +494,24 @@ export function AdminSeatPlanPage() {
       if (!adminUser) throw new Error('Admin session expired.');
       const res = await admitCardService.generateAdmitCards(
         selectedProgramId,
-        adminUser.id
+        adminUser.id,
+        { autoAllocateAndPublish: true }
       );
       if (!mountedRef.current) return;
       setGenerateConfirmOpen(false);
       setGenerateSummary(res);
-      toast.success(`Generated ${res.generated} admit card(s).`);
-      await Promise.all([loadProgramState(), loadRoster()]);
+      if (res.seatInsufficient) {
+        toast.warning(
+          res.seatMessage ??
+            `Insufficient seats: ${res.neededSeats ?? 0} needed, only ${res.availableSeats ?? 0} available.`,
+          'Insufficient Seat Capacity'
+        );
+      } else {
+        toast.success(
+          `Generated ${res.generated} admit card(s) and published ${res.seatPublishedCount ?? 0} random seat(s).`
+        );
+      }
+      await Promise.all([loadProgramState(), loadSlotConflicts(), loadRoster()]);
     } catch (err) {
       if (mountedRef.current) {
         setGenerateConfirmOpen(false);
@@ -583,6 +594,18 @@ export function AdminSeatPlanPage() {
     } finally {
       if (mountedRef.current) setSeatActionLoading(false);
     }
+  };
+
+  const handleRequestPublish = () => {
+    if (!programStatus || programStatus.seatsAllocatedCount === 0) {
+      const msg =
+        'Cannot publish seat plan: no seat assignments exist for this plan. Allocate seats first.';
+      setAllocationError(msg);
+      toast.error(msg);
+      return;
+    }
+    setAllocationError(null);
+    setPublishConfirmOpen(true);
   };
 
   const handleConfirmPublish = async () => {
@@ -913,6 +936,20 @@ export function AdminSeatPlanPage() {
     ? Math.max(0, programStatus.confirmedCount - programStatus.admitCardsIssuedCount)
     : 0;
 
+  const autoNeededSeatsCount =
+    pendingIssueCount + (programStatus?.cardsWithoutSeatsCount ?? 0);
+
+  const autoFreeSeatsCount = useMemo(() => {
+    const totalActiveCapacity = rooms.reduce((sum, room) => {
+      const center = centerById.get(room.centerId);
+      if (!room.isActive || !center?.isActive) return sum;
+      if (slotConflictsByRoom.has(room.id)) return sum;
+      return sum + room.capacity;
+    }, 0);
+    const alreadyAllocatedForUnit = programStatus?.seatsAllocatedCount ?? 0;
+    return Math.max(0, totalActiveCapacity - alreadyAllocatedForUnit);
+  }, [rooms, centerById, slotConflictsByRoom, programStatus?.seatsAllocatedCount]);
+
   const isCycleStillOpen = isCycleOpenForApplication(cycle).open;
 
   if (metaLoading) {
@@ -1122,11 +1159,25 @@ export function AdminSeatPlanPage() {
               </div>
 
               {generateSummary && (
-                <Alert
-                  variant={generateSummary.generated > 0 ? 'success' : 'info'}
-                  title="Batch Generation Summary"
-                  message={`Generated: ${generateSummary.generated} · Skipped (already issued): ${generateSummary.skippedAlreadyIssued} · Skipped (not confirmed): ${generateSummary.skippedNotConfirmed}.`}
-                />
+                <div className="space-y-2">
+                  <Alert
+                    variant={
+                      generateSummary.seatInsufficient
+                        ? 'warning'
+                        : generateSummary.generated > 0 || (generateSummary.seatAssignedCount ?? 0) > 0
+                          ? 'success'
+                          : 'info'
+                    }
+                    title={
+                      generateSummary.seatInsufficient
+                        ? 'Batch Generation Summary — Insufficient Seat Capacity'
+                        : 'Batch Generation & Seat Publish Summary'
+                    }
+                    message={`Admit cards generated: ${generateSummary.generated} · Random seats assigned: ${generateSummary.seatAssignedCount ?? 0} · Total published seats: ${generateSummary.seatPublishedCount ?? 0} · Skipped (already issued): ${generateSummary.skippedAlreadyIssued} · Skipped (not confirmed): ${generateSummary.skippedNotConfirmed}.${
+                      generateSummary.seatMessage ? ` ${generateSummary.seatMessage}` : ''
+                    }`}
+                  />
+                </div>
               )}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -1288,13 +1339,28 @@ export function AdminSeatPlanPage() {
             {/* Right summary & actions panel (5 cols desktop) */}
             <Card banner="Capacity & Publish Status" className="lg:col-span-5">
               <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2 border-b border-cou-border pb-3">
-                  <span className="text-sm font-semibold text-cou-text-main">
-                    Current Seat Plan State
-                  </span>
-                  <StatusBadge
-                    status={programStatus?.allocationState ?? 'NOT_ALLOCATED'}
-                  />
+                <div className="space-y-1.5 border-b border-cou-border pb-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-cou-text-main">
+                      Current Seat Plan State
+                    </span>
+                    <StatusBadge
+                      status={programStatus?.allocationState ?? 'NOT_ALLOCATED'}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs text-cou-text-muted">
+                    <span>
+                      Plan Status:{' '}
+                      <strong className="font-semibold uppercase text-cou-text-main">
+                        {programStatus?.status ?? (programStatus?.isPublished ? 'published' : 'draft')}
+                      </strong>
+                    </span>
+                    {programStatus?.publishedAt && (
+                      <span className="tabular-nums">
+                        Published: {formatDateTime(programStatus.publishedAt)}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -1309,6 +1375,12 @@ export function AdminSeatPlanPage() {
                     caption="Selected active rooms"
                   />
                 </div>
+
+                {programStatus && programStatus.seatsAllocatedCount === 0 && (
+                  <p className="rounded-[4px] border border-cou-border bg-cou-bg-page px-3 py-2 text-xs text-cou-text-muted">
+                    No seat assignments yet. Allocate seats before publishing.
+                  </p>
+                )}
 
                 <div className="hidden md:flex flex-wrap gap-2 border-t border-cou-border pt-4">
                   <Button
@@ -1342,11 +1414,10 @@ export function AdminSeatPlanPage() {
                     variant="apply-green"
                     disabled={
                       !programStatus ||
-                      programStatus.seatsAllocatedCount === 0 ||
                       programStatus.isPublished ||
                       seatActionLoading
                     }
-                    onClick={() => setPublishConfirmOpen(true)}
+                    onClick={handleRequestPublish}
                   >
                     Publish
                   </Button>
@@ -1436,12 +1507,8 @@ export function AdminSeatPlanPage() {
                 <Button
                   type="button"
                   variant="apply-green"
-                  disabled={
-                    !programStatus ||
-                    programStatus.seatsAllocatedCount === 0 ||
-                    seatActionLoading
-                  }
-                  onClick={() => setPublishConfirmOpen(true)}
+                  disabled={!programStatus || seatActionLoading}
+                  onClick={handleRequestPublish}
                   className="min-h-[44px] flex-1 text-xs"
                 >
                   Publish
@@ -1685,23 +1752,43 @@ export function AdminSeatPlanPage() {
         open={generateConfirmOpen}
         onClose={() => !generatingCards && setGenerateConfirmOpen(false)}
         onConfirm={handleConfirmGenerateAdmitCards}
-        title="Generate Admit Cards"
+        title="Generate Admit Cards & Publish Seat Plan"
         message={
           isCycleStillOpen
             ? `The application period for ${
                 cycle?.name ?? 'this cycle'
-              } is still open. Applicants who confirm later need another run. Generate Admit Cards now for all pending CONFIRMED applications in ${
+              } is still open. Generate Admit Cards now for pending CONFIRMED applications in ${
                 selectedProgram?.name ?? 'this unit'
-              }?`
-            : `Generate Admit Cards for all pending CONFIRMED applications in ${
+              }, and automatically assign & publish random exam seats to their admit cards?`
+            : `Generate Admit Cards for pending CONFIRMED applications in ${
                 selectedProgram?.name ?? 'this unit'
-              }?`
+              }, and automatically assign & publish random exam seats to their admit cards?`
         }
         confirmLabel="Generate Admit Cards"
         cancelLabel="Cancel"
         variant="primary"
         loading={generatingCards}
-      />
+      >
+        <div className="space-y-2">
+          <p className="text-xs text-cou-text-muted tabular-nums">
+            Applicants needing seats:{' '}
+            <strong className="font-semibold text-cou-text-main">
+              {autoNeededSeatsCount}
+            </strong>{' '}
+            · Available free seats in active rooms:{' '}
+            <strong className="font-semibold text-cou-text-main">
+              {autoFreeSeatsCount}
+            </strong>
+          </p>
+          {autoNeededSeatsCount > autoFreeSeatsCount && (
+            <Alert
+              variant="warning"
+              title="Insufficient Seat Capacity"
+              message={`There are ${autoNeededSeatsCount} applicant(s) needing seats, but only ${autoFreeSeatsCount} free seat(s) available across active non-conflicting exam rooms. Only ${autoFreeSeatsCount} seat(s) can be assigned and published now; ${autoNeededSeatsCount - autoFreeSeatsCount} applicant(s) will remain without a seat until you add more rooms or capacity.`}
+            />
+          )}
+        </div>
+      </ConfirmDialog>
 
       {/* Allocate Seats ConfirmDialog */}
       <ConfirmDialog

@@ -103,13 +103,15 @@ export function ApplicantDocumentsPage() {
         return;
       }
 
-      const [app, admitCardView] = await Promise.all([
+      const [apps, admitCardView] = await Promise.all([
         activeCycle
-          ? applicationService.getMyApplication(applicant.id, activeCycle.id)
-          : Promise.resolve(null),
+          ? applicationService.getApplicationsByApplicant(applicant.id, activeCycle.id)
+          : Promise.resolve([]),
         admitCardService.getMyAdmitCard(applicant.id).catch(() => null),
       ]);
       if (!mountedRef.current) return;
+
+      const app = apps.find((a) => a.status !== 'DRAFT') ?? apps[0] ?? null;
 
       setApplication(app);
       setHasAdmitCard(Boolean(admitCardView));
@@ -315,6 +317,7 @@ export function ApplicantDocumentsPage() {
     isDocumentPostVerificationStage(application.status) && !admitCardLocked;
 
   const missingItems = checklist.filter((c) => c.status === 'MISSING');
+  const hasAnyUploaded = checklist.some((c) => Boolean(c.document));
   const allUploaded = missingItems.length === 0 && checklist.length === 2;
   const anyUploading = Object.values(uploadingByType).some(Boolean);
   const nextAction = getNextAction(application, true);
@@ -447,7 +450,7 @@ export function ApplicantDocumentsPage() {
                               className={
                                 isPhoto
                                   ? 'h-16 w-16 shrink-0 rounded-[4px] border border-cou-border bg-white object-cover'
-                                  : 'h-16 w-12 shrink-0 rounded-[4px] border border-cou-border bg-white object-contain p-1'
+                                  : 'box-content h-[20px] w-[100px] shrink-0 rounded-[4px] border border-cou-border bg-white object-contain p-1'
                               }
                             />
                           )}
@@ -576,8 +579,8 @@ export function ApplicantDocumentsPage() {
                 />
               )}
 
-              {preVerification && (
-                <div className="flex justify-end pt-1">
+              {editable && hasAnyUploaded && (
+                <div className="flex justify-end border-t border-cou-border pt-3">
                   <Button
                     type="button"
                     variant="primary-blue"

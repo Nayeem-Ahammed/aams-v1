@@ -151,7 +151,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  it('uploads valid JPEG photo (300x300, <=100 KB) and PNG signature (20x100, <=100 KB) under UPLOAD_DIR with UUID names and omits storageKey/paths', async () => {
+  it('uploads valid JPEG photo (300x300, <=100 KB) and PNG signature (100x20, <=100 KB) under UPLOAD_DIR with UUID names and omits storageKey/paths', async () => {
     const app = createApp({ env: testEnv, repos });
     const { agent, csrfToken, applicant } = await registerApplicant(app, 'doc1@example.com');
     const application = await seedApplication(repos, applicant.id);
@@ -176,7 +176,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     const sigRes = await agent
       .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(20, 100), {
+      .attach('file', makePngBuffer(100, 20), {
         filename: 'signature.png',
         contentType: 'image/png',
       });
@@ -184,8 +184,8 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(sigRes.status).toBe(201);
     expect(sigRes.body.document.docType).toBe('SIGNATURE');
     expect(sigRes.body.document.mimeType).toBe('image/png');
-    expect(sigRes.body.document.width).toBe(20);
-    expect(sigRes.body.document.height).toBe(100);
+    expect(sigRes.body.document.width).toBe(100);
+    expect(sigRes.body.document.height).toBe(20);
     expect(sigRes.body.document.storageKey).toBeUndefined();
 
     const storedFiles = await fs.readdir(uploadDir);
@@ -233,7 +233,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(await repos.documents.list()).toHaveLength(0);
   });
 
-  it('rejects >100 KB photo/signature, non-300x300 photo, non-20x100 signature, PDF uploads, and invalid docType', async () => {
+  it('rejects >100 KB photo/signature, non-300x300 photo, non-100x20 signature, PDF uploads, and invalid docType', async () => {
     const app = createApp({ env: testEnv, repos });
     const { agent, csrfToken, applicant } = await registerApplicant(app, 'limits@example.com');
     const application = await seedApplication(repos, applicant.id);
@@ -255,20 +255,20 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     expect(wrongPhotoDims.body.error.message).toContain('300×300');
 
     // Signature > 100 KB
-    const tooLargeSig = makePngBuffer(20, 100, DOCUMENT_RULES.SIGNATURE.maxSizeBytes + 1024);
+    const tooLargeSig = makePngBuffer(100, 20, DOCUMENT_RULES.SIGNATURE.maxSizeBytes + 1024);
     const largeSigRes = await agent
       .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
       .attach('file', tooLargeSig, { filename: 'big_sig.png', contentType: 'image/png' });
     expect([400, 413]).toContain(largeSigRes.status);
 
-    // Signature != 20x100
+    // Signature != 100x20
     const wrongSigDims = await agent
       .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makeJpegBuffer(100, 20), { filename: 'wrong_sig.jpg', contentType: 'image/jpeg' });
+      .attach('file', makeJpegBuffer(20, 100), { filename: 'wrong_sig.jpg', contentType: 'image/jpeg' });
     expect(wrongSigDims.status).toBe(400);
-    expect(wrongSigDims.body.error.message).toContain('20×100');
+    expect(wrongSigDims.body.error.message).toContain('100×20');
 
     // PHOTO as PDF
     const pdfAsPhotoRes = await agent
@@ -435,7 +435,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     await agent
       .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(100, 20), { filename: 'sig.png', contentType: 'image/png' });
 
     const okVerify1 = await agent
       .post(`/api/applications/${application.id}/documents/verify`)
@@ -475,7 +475,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     await agent
       .post(`/api/applications/${app1.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(100, 20), { filename: 'sig.png', contentType: 'image/png' });
 
     const noFaceVerify = await agent
       .post(`/api/applications/${app1.id}/documents/verify`)
@@ -496,7 +496,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     const sigUp = await agent
       .post(`/api/applications/${dupApp.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(100, 20), { filename: 'sig.png', contentType: 'image/png' });
     // Simulate identical fileHash collision in DB
     await repos.documents.update(sigUp.body.document.id, {
       fileHash: photoUp.body.document.fileHash,
@@ -549,7 +549,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     await applicantSession.agent
       .post(`/api/applications/${appRec.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', applicantSession.csrfToken)
-      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(100, 20), { filename: 'sig.png', contentType: 'image/png' });
     await applicantSession.agent
       .post(`/api/applications/${appRec.id}/documents/verify`)
       .set('X-CSRF-Token', applicantSession.csrfToken);
@@ -660,7 +660,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     await agent
       .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(100, 20), { filename: 'sig.png', contentType: 'image/png' });
 
     const originalInsert = repos.notifications.insert.bind(repos.notifications);
     repos.notifications.insert = async () => {
@@ -697,7 +697,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     const sigUpload = await owner.agent
       .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', owner.csrfToken)
-      .attach('file', makePngBuffer(20, 100), { filename: 'sig.png', contentType: 'image/png' });
+      .attach('file', makePngBuffer(100, 20), { filename: 'sig.png', contentType: 'image/png' });
     const sigId = sigUpload.body.document.id as string;
 
     // Missing CSRF token -> 403
@@ -778,7 +778,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
       const okRes = await agent
         .post(`/api/applications/${application.id}/documents/SIGNATURE`)
         .set('X-CSRF-Token', csrfToken)
-        .attach('file', makePngBuffer(20, 100, i + 1), {
+        .attach('file', makePngBuffer(100, 20, i + 1), {
           filename: `sig_${i}.png`,
           contentType: 'image/png',
         });
@@ -788,7 +788,7 @@ describe('Step B5: Document Handling, Verification, Storage Security & Admin Exc
     const rateLimitedRes = await agent
       .post(`/api/applications/${application.id}/documents/SIGNATURE`)
       .set('X-CSRF-Token', csrfToken)
-      .attach('file', makePngBuffer(20, 100, 99), {
+      .attach('file', makePngBuffer(100, 20, 99), {
         filename: 'sig_31.png',
         contentType: 'image/png',
       });

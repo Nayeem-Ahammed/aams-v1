@@ -182,12 +182,14 @@ export interface Program {
 
 export type PublicProgram = Omit<Program, 'resultConfig'>;
 
-/** Unique per (applicantId, cycleId): one application per applicant per admission cycle. */
+/** Unique per (applicantId, cycleId, unitId): one application per applicant per unit. */
 export interface Application {
   id: string;
   applicantId: string;
   cycleId: string;
   programId: string;
+  unitId?: string;
+  zone?: string;
   applicationNo: string;
   status: ApplicationStatus;
   eligibilityStatus?: 'ELIGIBLE' | 'INELIGIBLE';
@@ -195,6 +197,7 @@ export interface Application {
   rejectionReason?: string;
   exceptionReasons?: string[];
   submittedAt?: string;
+  createdAt?: string;
   updatedAt: string;
   /** DEV-ONLY: Flag identifying generated demo records for cleanup. */
   isDemo?: boolean;
@@ -299,6 +302,8 @@ export interface ExamRoom {
   isActive: boolean;
 }
 
+export type SeatPlanStatus = 'draft' | 'published';
+
 export interface SeatPlan {
   id: string;
   cycleId: string;
@@ -310,6 +315,8 @@ export interface SeatPlan {
   applicationId: string;
   rollNumber: string;
   seatNumber: number;
+  status?: SeatPlanStatus;
+  publishedAt?: string;
   isPublished: boolean;
   /** DEV-ONLY: Flag identifying generated demo records for cleanup. */
   isDemo?: boolean;
@@ -375,6 +382,10 @@ export interface MeritList {
 export interface Notification {
   id: string;
   userId: string;
+  applicantId?: string;
+  applicationId?: string;
+  type?: 'seat_plan_published' | string;
+  link?: string;
   title: string;
   message: string;
   isRead: boolean;
