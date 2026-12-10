@@ -16,17 +16,7 @@ service cloud.firestore {
     }
 
     function existing() {
-      return resource != null ? resource.data : {
-        'uid': '',
-        'userId': '',
-        'studentId': '',
-        'applicantId': '',
-        'applicationId': '',
-        'status': '',
-        'isPublished': false,
-        'role': 'applicant',
-        'isActive': true
-      };
+      return resource.data;
     }
 
     function isSignedIn() {
@@ -688,7 +678,7 @@ service cloud.firestore {
       allow get: if isValidId(studentId) && (
         isAdmin() ||
         isOwner(studentId) ||
-        (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid))
+        (isSignedIn() && resource != null && (existing().userId == request.auth.uid || existing().uid == request.auth.uid))
       );
       allow list: if isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid));
       allow create: if isSignedIn()
@@ -754,7 +744,7 @@ service cloud.firestore {
 
     // === Applications Collection ===
     match /applications/{applicationId} {
-      allow get: if isValidId(applicationId) && (isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid)));
+      allow get: if isValidId(applicationId) && (isAdmin() || (isSignedIn() && resource != null && (existing().userId == request.auth.uid || existing().uid == request.auth.uid)));
       allow list: if isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid));
       allow create: if isSignedIn()
         && isValidId(applicationId)
@@ -834,7 +824,7 @@ service cloud.firestore {
 
     // === Payments Collection ===
     match /payments/{paymentId} {
-      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid)));
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && resource != null && (existing().userId == request.auth.uid || existing().uid == request.auth.uid)));
       allow list: if isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid));
       allow create: if isSignedIn()
         && isValidId(paymentId)
@@ -879,7 +869,7 @@ service cloud.firestore {
 
     // === Documents Collection ===
     match /documents/{docId} {
-      allow get: if isValidId(docId) && (isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid)));
+      allow get: if isValidId(docId) && (isAdmin() || (isSignedIn() && resource != null && (existing().userId == request.auth.uid || existing().uid == request.auth.uid)));
       allow list: if isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid));
       allow create: if isSignedIn()
         && isValidId(docId)
@@ -1007,7 +997,7 @@ service cloud.firestore {
 
     // === Examination, Seat Plan & Results Collections ===
     match /admitCards/{admitCardId} {
-      allow get: if isValidId(admitCardId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow get: if isValidId(admitCardId) && (isAdmin() || (isSignedIn() && resource != null && existing().uid == request.auth.uid));
       allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
       allow create: if isAdmin()
         && isValidId(admitCardId)
@@ -1027,7 +1017,7 @@ service cloud.firestore {
     match /seatPlans/{seatPlanId} {
       allow get: if isValidId(seatPlanId) && (
         isAdmin() ||
-        (isSignedIn() && existing().uid == request.auth.uid && existing().isPublished == true)
+        (isSignedIn() && resource != null && existing().uid == request.auth.uid && existing().isPublished == true)
       );
       allow list: if isAdmin() || (
         isSignedIn() && existing().uid == request.auth.uid && existing().isPublished == true
@@ -1068,7 +1058,7 @@ service cloud.firestore {
     match /results/{resultId} {
       allow get: if isValidId(resultId) && (
         isAdmin() ||
-        (isSignedIn() && existing().uid == request.auth.uid && existing().isPublished == true)
+        (isSignedIn() && resource != null && existing().uid == request.auth.uid && existing().isPublished == true)
       );
       allow list: if isAdmin() || (
         isSignedIn() && existing().uid == request.auth.uid && existing().isPublished == true
@@ -1089,7 +1079,7 @@ service cloud.firestore {
     }
 
     match /meritLists/{meritListId} {
-      allow get: if isValidId(meritListId) && (isAdmin() || existing().isPublished == true);
+      allow get: if isValidId(meritListId) && (isAdmin() || (resource != null && existing().isPublished == true));
       allow list: if isAdmin() || existing().isPublished == true;
       allow create: if isAdmin()
         && isValidId(meritListId)
@@ -1108,7 +1098,7 @@ service cloud.firestore {
 
     // === Notifications Collection ===
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow get: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && resource != null && existing().uid == request.auth.uid));
       allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
       allow create: if isSignedIn()
         && isValidId(notificationId)

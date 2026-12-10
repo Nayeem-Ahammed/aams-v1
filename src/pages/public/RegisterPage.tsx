@@ -11,7 +11,7 @@ import {
 import { isApiMode } from '../../config/dataSource';
 import { useFirebaseAuth } from '../../contexts/FirebaseContext';
 import { ApiError } from '../../lib/apiClient';
-import { getAuthErrorMessage } from '../../lib/authErrors';
+import { extractFirebaseErrorCode, getAuthErrorMessage } from '../../lib/authErrors';
 import { authService } from '../../services/authService';
 import {
   getPasswordStrengthLabel,
@@ -43,6 +43,7 @@ export function RegisterPage() {
 
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [emailAlreadyInUse, setEmailAlreadyInUse] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -72,6 +73,7 @@ export function RegisterPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setEmailAlreadyInUse(false);
     setSuccessMessage(null);
 
     const errors = validateAll();
@@ -96,11 +98,17 @@ export function RegisterPage() {
       toast.success('Account created successfully');
       navigate('/applicant/dashboard', { replace: true });
     } catch (err) {
-      console.error('[RegisterPage Submit Error]', err);
       if (err instanceof ApiError && err.fieldErrors) {
         setFieldErrors((prev) => ({ ...prev, ...err.fieldErrors }));
       }
-      setFormError(getAuthErrorMessage(err, 'Unable to register account. Please check your information and try again.'));
+      const code = extractFirebaseErrorCode(err);
+      setEmailAlreadyInUse(code === 'auth/email-already-in-use');
+      setFormError(
+        getAuthErrorMessage(
+          err,
+          'Unable to register account. Please check your information and try again.'
+        )
+      );
     } finally {
       setSubmitting(false);
     }
@@ -121,7 +129,23 @@ export function RegisterPage() {
 
             <div className="p-4 md:p-6">
               {activeError && (
-                <Alert variant="error" message={activeError} className="mb-4" />
+                <div className="mb-4 space-y-2">
+                  <Alert variant="error" message={activeError} />
+                  {emailAlreadyInUse && (
+                    <div className="rounded-[4px] border border-cou-border bg-cou-bg-page px-3 py-2 text-xs text-cou-text-muted">
+                      Already registered with{' '}
+                      <span className="font-medium text-cou-text">{email.trim()}</span>?{' '}
+                      <Link
+                        to="/login"
+                        state={{ prefillEmail: email.trim() }}
+                        className="font-semibold text-cou-blue hover:underline"
+                      >
+                        Go to Sign In
+                      </Link>{' '}
+                      (your profile will be synced automatically).
+                    </div>
+                  )}
+                </div>
               )}
 
               {successMessage && (

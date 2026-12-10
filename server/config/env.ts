@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
@@ -53,6 +54,53 @@ function getRuntimeDevSecret(): string {
   return runtimeDevJwtSecret;
 }
 
+function hasNonDirectoryPathComponent(targetPath: string): boolean {
+  let current = path.resolve(targetPath);
+  while (true) {
+    try {
+      const stat = fs.statSync(current);
+      return !stat.isDirectory();
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code !== 'ENOENT') {
+        return true;
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return false;
+    }
+    current = parent;
+  }
+}
+
+function resolveSafeDirectoryPath(
+  rawPath: string,
+  defaultRelativePath: string,
+  envKey: 'DATA_DIR' | 'UPLOAD_DIR'
+): string {
+  const cwd = process.cwd();
+  const candidate = path.resolve(cwd, rawPath);
+  const fallback = path.resolve(cwd, defaultRelativePath);
+  const protectedDirs = [
+    path.resolve(cwd, 'server/config'),
+    path.resolve(cwd, 'src'),
+  ];
+
+  const isInsideProtected = protectedDirs.some(
+    (dir) => candidate === dir || candidate.startsWith(`${dir}${path.sep}`)
+  );
+
+  if (isInsideProtected || hasNonDirectoryPathComponent(candidate)) {
+    console.warn(
+      `[env] Invalid directory path for ${envKey} ("${rawPath}"); falling back to "${defaultRelativePath}".`
+    );
+    return fallback;
+  }
+
+  return candidate;
+}
+
 export function loadEnv(rawEnv: Record<string, string | undefined> = process.env): AppEnv {
   const normalizedEnv: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(rawEnv)) {
@@ -105,8 +153,12 @@ export function loadEnv(rawEnv: Record<string, string | undefined> = process.env
     JWT_SECRET: jwtSecret,
     JWT_EXPIRES_IN: parsed.JWT_EXPIRES_IN,
     ALLOWED_ORIGINS: allowedOrigins,
-    DATA_DIR: path.resolve(process.cwd(), parsed.DATA_DIR),
-    UPLOAD_DIR: path.resolve(process.cwd(), parsed.UPLOAD_DIR),
+    DATA_DIR: resolveSafeDirectoryPath(parsed.DATA_DIR, './server/data', 'DATA_DIR'),
+    UPLOAD_DIR: resolveSafeDirectoryPath(
+      parsed.UPLOAD_DIR,
+      './server/storage/uploads',
+      'UPLOAD_DIR'
+    ),
     MAX_FILE_SIZE_BYTES: parsed.MAX_FILE_SIZE_BYTES,
     MAX_ACADEMIC_IMPORT_RECORDS: parsed.MAX_ACADEMIC_IMPORT_RECORDS,
     ALLOW_DEV_BEARER:

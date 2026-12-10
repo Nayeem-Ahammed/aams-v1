@@ -347,6 +347,20 @@ export async function ensureAdminCatalogSeeded(firebaseUser: FirebaseUser): Prom
   }
 }
 
+function isPermissionDeniedError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = String((error as { code: unknown }).code || '');
+    if (code === 'permission-denied' || code === 'firestore/permission-denied') {
+      return true;
+    }
+  }
+  if (error instanceof Error) {
+    const msg = error.message.toLowerCase();
+    return msg.includes('permission-denied') || msg.includes('missing or insufficient permissions');
+  }
+  return false;
+}
+
 export async function ensureSignedInUserDocuments(
   firebaseUser: FirebaseUser,
   expectedRole?: UserRole,
@@ -382,18 +396,26 @@ export async function ensureSignedInUserDocuments(
       existingUserData = snap.data() as Record<string, unknown>;
     }
   } catch (error) {
-    console.error('[Firestore Read Error]', userPath, error);
-    handleFirestoreError(error, OperationType.GET, userPath);
+    if (isPermissionDeniedError(error)) {
+      console.warn(
+        `[Firestore Read Warning] ${userPath} read denied; attempting to initialize user document.`,
+        error
+      );
+    } else {
+      console.error('[Firestore Read Error]', userPath, error);
+      handleFirestoreError(error, OperationType.GET, userPath);
+    }
   }
 
   if (existingUserData && existingUserData.isActive === false) {
     throw new Error('This account is deactivated. Contact the admission office.');
   }
 
-  // Check students/{uid} directly first (and do not block login if missing — create it below)
+  // Check students/{uid} directly first (and do not block login/registration if missing — create it below)
   const studentRef = doc(db, 'students', uid);
   const studentPath = `students/${uid}`;
   let existingStudentDoc: { id: string; data: Record<string, unknown> } | null = null;
+  let directStudentReadDenied = false;
   try {
     const directStudentSnap = await getDoc(studentRef);
     if (directStudentSnap.exists()) {
@@ -401,7 +423,23 @@ export async function ensureSignedInUserDocuments(
         id: directStudentSnap.id,
         data: directStudentSnap.data() as Record<string, unknown>,
       };
+    }
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      directStudentReadDenied = true;
+      console.warn(
+        `[Firestore Read Warning] ${studentPath} read denied; will attempt to create student profile if missing.`,
+        error
+      );
     } else {
+      console.error('[Firestore Read Error]', studentPath, error);
+      handleFirestoreError(error, OperationType.GET, studentPath);
+    }
+  }
+
+  // Only query legacy student docs by userId/uid during login/session restore (not brand-new registration).
+  if (!existingStudentDoc && !initialProfile && !directStudentReadDenied) {
+    try {
       const stuQuery = query(
         collection(db, 'students'),
         where('userId', '==', uid),
@@ -415,10 +453,37 @@ export async function ensureSignedInUserDocuments(
           data: first.data() as Record<string, unknown>,
         };
       }
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        try {
+          const fallbackStuQuery = query(
+            collection(db, 'students'),
+            where('uid', '==', uid),
+            limit(1)
+          );
+          const fallbackSnap = await getDocs(fallbackStuQuery);
+          if (!fallbackSnap.empty) {
+            const first = fallbackSnap.docs[0];
+            existingStudentDoc = {
+              id: first.id,
+              data: first.data() as Record<string, unknown>,
+            };
+          }
+        } catch (fallbackErr) {
+          if (isPermissionDeniedError(fallbackErr)) {
+            console.warn(
+              '[Firestore Rules Compatibility] Student lookup query denied; creating students/{uid} profile directly.'
+            );
+          } else {
+            console.error('[Firestore Read Error]', studentPath, fallbackErr);
+            handleFirestoreError(fallbackErr, OperationType.LIST, 'students');
+          }
+        }
+      } else {
+        console.error('[Firestore Read Error]', studentPath, error);
+        handleFirestoreError(error, OperationType.LIST, 'students');
+      }
     }
-  } catch (error) {
-    console.error('[Firestore Read Error]', studentPath, error);
-    handleFirestoreError(error, OperationType.GET, studentPath);
   }
 
   const email = clampString(firebaseUser.email.toLowerCase(), 180) ?? `${uid}@firebase.local`;

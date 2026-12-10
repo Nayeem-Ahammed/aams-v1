@@ -177,9 +177,6 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       } finally {
         setHydrating(false);
       }
-    } catch (err) {
-      console.error('[Login Error]', err);
-      throw err;
     } finally {
       manualAuthInFlightRef.current = false;
     }
@@ -247,9 +244,6 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       } finally {
         setHydrating(false);
       }
-    } catch (err) {
-      console.error('[Register Error]', err);
-      throw err;
     } finally {
       manualAuthInFlightRef.current = false;
     }
@@ -260,12 +254,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     if (!trimmedEmail) {
       throw new Error('Please enter your email address to receive password reset instructions.');
     }
-    try {
-      await sendPasswordResetEmail(auth, trimmedEmail);
-    } catch (err) {
-      console.error('[Password Reset Error]', err);
-      throw err;
-    }
+    await sendPasswordResetEmail(auth, trimmedEmail);
   };
 
   const signOutFirebase = async (): Promise<void> => {

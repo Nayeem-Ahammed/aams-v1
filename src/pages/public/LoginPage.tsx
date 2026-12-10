@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Alert,
   AuthWelcomePanel,
@@ -23,9 +23,15 @@ const ADMIN_EMAIL = 'nayeem.ahammed01@gmail.com';
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { loginWithEmailPassword, sendPasswordReset, hydrationError } = useFirebaseAuth();
 
-  const [email, setEmail] = useState('');
+  const initialEmail =
+    typeof (location.state as { prefillEmail?: unknown } | null)?.prefillEmail === 'string'
+      ? ((location.state as { prefillEmail: string }).prefillEmail ?? '')
+      : '';
+
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
 
   const [fieldErrors, setFieldErrors] = useState<LoginErrors>({});
@@ -85,7 +91,6 @@ export function LoginPage() {
         }
       }
     } catch (err) {
-      console.error('[LoginPage Submit Error]', err);
       setFormError(
         getAuthErrorMessage(err, 'Unable to sign in. Please check your email and password.')
       );
@@ -112,7 +117,6 @@ export function LoginPage() {
         'A password reset link has been sent to your email. Please check your inbox and spam folder.'
       );
     } catch (err) {
-      console.error('[LoginPage Password Reset Error]', err);
       setForgotError(
         getAuthErrorMessage(
           err,

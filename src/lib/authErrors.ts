@@ -4,7 +4,18 @@
  * surface the exact Firebase error code on screen and log full errors to console.
  */
 
-function extractFirebaseErrorCode(error: unknown): string {
+const EXPECTED_USER_AUTH_CODES = new Set([
+  'auth/invalid-credential',
+  'auth/wrong-password',
+  'auth/user-not-found',
+  'auth/email-already-in-use',
+  'auth/weak-password',
+  'auth/invalid-email',
+  'auth/missing-password',
+  'auth/missing-email',
+]);
+
+export function extractFirebaseErrorCode(error: unknown): string {
   if (!error) return '';
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const code = String((error as { code: unknown }).code || '').trim();
@@ -43,10 +54,14 @@ export function getAuthErrorMessage(
 ): string {
   if (!error) return defaultMessage;
 
-  console.error('[Auth Error]', error);
-
   const rawCode = extractFirebaseErrorCode(error);
   const rawMessage = error instanceof Error ? error.message : String(error);
+
+  if (EXPECTED_USER_AUTH_CODES.has(rawCode)) {
+    console.warn('[Auth Validation]', rawCode, error);
+  } else {
+    console.error('[Auth Error]', error);
+  }
 
   switch (rawCode) {
     case 'auth/invalid-credential':
