@@ -503,7 +503,8 @@ export async function ensureSignedInUserDocuments(
   const photoUrl = clampString(firebaseUser.photoURL, 500);
   const studentId = existingStudentDoc?.id || uid;
 
-  const ops: Parameters<typeof commitWriteBatches>[0] = [];
+  const userOps: Parameters<typeof commitWriteBatches>[0] = [];
+  const studentOps: Parameters<typeof commitWriteBatches>[0] = [];
 
   if (!existingUserData) {
     const createdUserPayload: Record<string, unknown> = stripUndefinedDeep({
@@ -517,7 +518,7 @@ export async function ensureSignedInUserDocuments(
       isActive: true,
       ...(photoUrl ? { photoUrl } : {}),
     });
-    ops.push({
+    userOps.push({
       type: 'set',
       collectionName: 'users',
       docId: uid,
@@ -535,7 +536,7 @@ export async function ensureSignedInUserDocuments(
     if (phone && existingUserData.phone !== phone) updatePayload.phone = phone;
     if (photoUrl && existingUserData.photoUrl !== photoUrl) updatePayload.photoUrl = photoUrl;
     if (Object.keys(updatePayload).length > 0) {
-      ops.push({
+      userOps.push({
         type: 'update',
         collectionName: 'users',
         docId: uid,
@@ -556,7 +557,7 @@ export async function ensureSignedInUserDocuments(
       phone,
       quota: 'General',
     });
-    ops.push({
+    studentOps.push({
       type: 'set',
       collectionName: 'students',
       docId: studentId,
@@ -572,8 +573,23 @@ export async function ensureSignedInUserDocuments(
     getCollectionSnapshotMap('students').set(existingStudentDoc.id, existingStudentDoc.data);
   }
 
-  if (ops.length > 0) {
-    await commitWriteBatches(ops);
+  if (studentOps.length > 0) {
+    await commitWriteBatches(studentOps);
+  }
+
+  if (userOps.length > 0) {
+    try {
+      await commitWriteBatches(userOps);
+    } catch (userWriteErr) {
+      if (isPermissionDeniedError(userWriteErr)) {
+        console.warn(
+          `[Firestore Rules Compatibility] Could not sync users/${uid}; continuing with students/${studentId}.`,
+          userWriteErr
+        );
+      } else {
+        throw userWriteErr;
+      }
+    }
   }
 
   if (effectiveFirebaseRole === 'admin') {
@@ -1168,9 +1184,13 @@ export async function hydrateUserStateFromFirestore(
           notifsSnap,
           meritsSnap,
         ] = await Promise.all([
-          getDoc(doc(db, 'users', uid)).catch((e) =>
-            handleFirestoreError(e, OperationType.GET, `users/${uid}`)
-          ),
+          getDoc(doc(db, 'users', uid)).catch((e) => {
+            if (isPermissionDeniedError(e)) {
+              console.warn(`[Firestore Rules Compatibility] Skipping users/${uid} read.`);
+              return null;
+            }
+            return handleFirestoreError(e, OperationType.GET, `users/${uid}`);
+          }),
           getDoc(doc(db, 'students', uid)).catch((e) =>
             handleFirestoreError(e, OperationType.GET, `students/${uid}`)
           ),
@@ -1207,10 +1227,12 @@ export async function hydrateUserStateFromFirestore(
         const users: User[] = [];
         const usersMap = getCollectionSnapshotMap('users');
         usersMap.clear();
-        if (userSnap.exists()) {
+        if (userSnap && userSnap.exists()) {
           const raw = userSnap.data() as Record<string, unknown>;
           usersMap.set(userSnap.id, raw);
           users.push(portalUserDocToModel(userSnap.id, raw));
+        } else if (currentSignedInUser && currentSignedInUser.id === uid) {
+          users.push(currentSignedInUser);
         }
 
         const applicants: Applicant[] = [];
