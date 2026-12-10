@@ -198,7 +198,7 @@ export function GuestOnly({ children }: { children: React.ReactNode }) {
   }, [apiMode]);
 
   if (!apiMode) {
-    if (!authReady || hydrating) {
+    if (!authReady) {
       return (
         <div className="mx-auto max-w-md p-8">
           <LoadingState rows={3} label="Checking session..." />
@@ -206,10 +206,14 @@ export function GuestOnly({ children }: { children: React.ReactNode }) {
       );
     }
     if (currentUser && currentUser.isActive) {
+      const isAdminEmail =
+        currentUser.email?.trim().toLowerCase() === 'nayeem.ahammed01@gmail.com';
       return (
         <Navigate
           to={
-            currentUser.role === 'ADMIN' ? '/admin/dashboard' : '/applicant/dashboard'
+            currentUser.role === 'ADMIN' || isAdminEmail
+              ? '/admin/dashboard'
+              : '/applicant/dashboard'
           }
           replace
         />

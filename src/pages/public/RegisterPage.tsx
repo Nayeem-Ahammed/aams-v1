@@ -96,6 +96,7 @@ export function RegisterPage() {
       toast.success('Account created successfully');
       navigate('/applicant/dashboard', { replace: true });
     } catch (err) {
+      console.error('[RegisterPage Submit Error]', err);
       if (err instanceof ApiError && err.fieldErrors) {
         setFieldErrors((prev) => ({ ...prev, ...err.fieldErrors }));
       }
@@ -221,10 +222,10 @@ export function RegisterPage() {
                 <Button
                   type="submit"
                   variant="apply"
-                  loading={submitting || hydrating}
+                  loading={submitting}
                   className="w-full"
                 >
-                  {submitting || hydrating ? 'Creating Account...' : 'Register Account'}
+                  {submitting ? 'Creating Account...' : 'Register Account'}
                 </Button>
               </form>
 

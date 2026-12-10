@@ -9,6 +9,7 @@ import {
 } from '../../components';
 import { isApiMode } from '../../config/dataSource';
 import { useFirebaseAuth } from '../../contexts/FirebaseContext';
+import { firebaseConfig, firebaseInitError, firebaseInitialized } from '../../firebase';
 import { getAuthErrorMessage } from '../../lib/authErrors';
 import { authService } from '../../services/authService';
 import { validateEmail } from '../../services/validators';
@@ -22,7 +23,7 @@ const ADMIN_EMAIL = 'nayeem.ahammed01@gmail.com';
 
 export function LoginPage() {
   const navigate = useNavigate();
-  const { loginWithEmailPassword, sendPasswordReset, hydrating, hydrationError } = useFirebaseAuth();
+  const { loginWithEmailPassword, sendPasswordReset, hydrationError } = useFirebaseAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,7 +33,7 @@ export function LoginPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Forgot Password modal / view state
+  // Forgot Password modal state
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSubmitting, setForgotSubmitting] = useState(false);
@@ -40,6 +41,8 @@ export function LoginPage() {
   const [forgotError, setForgotError] = useState<string | null>(null);
 
   const apiMode = isApiMode();
+  const currentHostname =
+    typeof window !== 'undefined' ? window.location.hostname : 'unknown';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,7 +85,10 @@ export function LoginPage() {
         }
       }
     } catch (err) {
-      setFormError(getAuthErrorMessage(err, 'Unable to sign in. Please check your email and password.'));
+      console.error('[LoginPage Submit Error]', err);
+      setFormError(
+        getAuthErrorMessage(err, 'Unable to sign in. Please check your email and password.')
+      );
     } finally {
       setSubmitting(false);
     }
@@ -106,6 +112,7 @@ export function LoginPage() {
         'A password reset link has been sent to your email. Please check your inbox and spam folder.'
       );
     } catch (err) {
+      console.error('[LoginPage Password Reset Error]', err);
       setForgotError(
         getAuthErrorMessage(
           err,
@@ -194,10 +201,10 @@ export function LoginPage() {
                 <Button
                   type="submit"
                   variant="primary"
-                  loading={submitting || hydrating}
+                  loading={submitting}
                   className="w-full"
                 >
-                  {submitting || hydrating ? 'Signing In...' : 'Sign In'}
+                  {submitting ? 'Signing In...' : 'Sign In'}
                 </Button>
               </form>
 
@@ -210,7 +217,17 @@ export function LoginPage() {
                 </div>
 
                 <div className="text-xs text-cou-text-muted">
-                  <span>Administrator login is supported directly via this form.</span>
+                  <span>Sign in with your applicant or administrator email.</span>
+                </div>
+              </div>
+
+              {/* Temporary Diagnostic Panel */}
+              <div className="mt-4 rounded-[3px] border border-cou-border/70 bg-cou-bg-page px-3 py-2 text-[11px] text-cou-text-muted">
+                <div>Domain: {currentHostname}</div>
+                <div>Firebase Project ID: {firebaseConfig?.projectId || 'missing'}</div>
+                <div>
+                  Firebase Initialized: {firebaseInitialized ? 'Yes' : 'No'}
+                  {firebaseInitError ? ` (${firebaseInitError})` : ''}
                 </div>
               </div>
             </div>

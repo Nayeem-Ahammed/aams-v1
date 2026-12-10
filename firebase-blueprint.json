@@ -11,7 +11,7 @@
         "email": { "type": "string", "minLength": 3, "maxLength": 180 },
         "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "phone": { "type": "string", "maxLength": 32 },
-        "role": { "type": "string", "enum": ["student", "admin"], "maxLength": 16 },
+        "role": { "type": "string", "enum": ["applicant", "student", "admin"], "maxLength": 16 },
         "isActive": { "type": "boolean" },
         "photoUrl": { "type": "string", "maxLength": 500 },
         "isDemo": { "type": "boolean" },
@@ -40,7 +40,7 @@
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
-        "role": { "type": "string", "enum": ["student", "admin"], "maxLength": 16 },
+        "role": { "type": "string", "enum": ["applicant", "student", "admin"], "maxLength": 16 },
         "email": { "type": "string", "maxLength": 180 },
         "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "phone": { "type": "string", "maxLength": 32 },
@@ -125,6 +125,7 @@
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "cycleId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -169,6 +170,7 @@
       "required": [
         "id",
         "uid",
+        "userId",
         "studentId",
         "applicantId",
         "cycleId",
@@ -188,6 +190,7 @@
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "applicationId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -209,6 +212,7 @@
       "required": [
         "id",
         "uid",
+        "userId",
         "studentId",
         "applicantId",
         "applicationId",
@@ -272,6 +276,7 @@
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "applicantId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "applicationId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -300,6 +305,7 @@
       "required": [
         "id",
         "uid",
+        "userId",
         "studentId",
         "applicantId",
         "applicationId",

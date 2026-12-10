@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -19,6 +19,8 @@ import {
   hydrateUserStateFromFirestore,
   type FirebasePortalRole,
 } from '../services/firestoreRepository';
+
+const ADMIN_EMAIL = 'nayeem.ahammed01@gmail.com';
 
 interface FirebaseContextValue {
   firebaseUser: FirebaseUser | null;
@@ -54,32 +56,55 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [hydrationError, setHydrationError] = useState<string | null>(null);
   const [isFirebaseAdmin, setIsFirebaseAdmin] = useState(false);
 
+  // Prevents onAuthStateChanged from racing with explicit login/registration flows.
+  const manualAuthInFlightRef = useRef(false);
+
   const runHydrationForUser = useCallback(
     async (nextUser: FirebaseUser | null, forceRefresh = false) => {
-      setHydrating(true);
       setHydrationError(null);
 
+      if (!nextUser || !nextUser.email) {
+        clearFirebaseSessionState();
+        clearMemoryCollections();
+        setCurrentUser(null);
+        setFirebaseRole(null);
+        setIsFirebaseAdmin(false);
+        setHydrating(false);
+        setAuthReady(true);
+        void hydratePublicCatalogFromFirestore(false, forceRefresh).catch((err) => {
+          console.error('[Public Catalog Hydration Error]', err);
+        });
+        return;
+      }
+
+      setHydrating(true);
       try {
-        if (nextUser && nextUser.email) {
-          const { user, firebaseRole: resolvedRole } =
-            await ensureSignedInUserDocuments(nextUser);
+        const { user, firebaseRole: resolvedRole } =
+          await ensureSignedInUserDocuments(nextUser);
+        setCurrentUser(user);
+        setFirebaseRole(resolvedRole);
+        setIsFirebaseAdmin(
+          resolvedRole === 'admin' ||
+            nextUser.email.trim().toLowerCase() === ADMIN_EMAIL
+        );
+
+        try {
           await hydrateUserStateFromFirestore(nextUser, resolvedRole, forceRefresh);
-          setCurrentUser(user);
-          setFirebaseRole(resolvedRole);
-          setIsFirebaseAdmin(resolvedRole === 'admin');
-        } else {
-          clearFirebaseSessionState();
-          clearMemoryCollections();
-          setCurrentUser(null);
-          setFirebaseRole(null);
-          setIsFirebaseAdmin(false);
-          await hydratePublicCatalogFromFirestore(false, forceRefresh);
+        } catch (hydrateErr) {
+          console.error('[Firestore Hydration Error]', hydrateErr);
+          setHydrationError(
+            formatFirestoreErrorMessage(
+              hydrateErr,
+              'Unable to load portal data from Firestore. Please retry.'
+            )
+          );
         }
       } catch (err) {
+        console.error('[Auth Session Hydration Error]', err);
         setHydrationError(
           formatFirestoreErrorMessage(
             err,
-            'Unable to load portal data from Firestore. Please retry.'
+            'Unable to load user profile from Firestore. Please retry.'
           )
         );
       } finally {
@@ -93,6 +118,9 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setFirebaseUser(nextUser);
+      if (manualAuthInFlightRef.current) {
+        return;
+      }
       void runHydrationForUser(nextUser, false);
     });
     return unsubscribe;
@@ -107,31 +135,53 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     if (!trimmedEmail) throw new Error('Please enter your email address.');
     if (!passwordInput) throw new Error('Please enter your password.');
 
-    const credential = await signInWithEmailAndPassword(auth, trimmedEmail, passwordInput);
-    const fbUser = credential.user;
-    setHydrating(true);
+    manualAuthInFlightRef.current = true;
     try {
-      const { user, firebaseRole: resolvedRole } = await ensureSignedInUserDocuments(
-        fbUser
-      );
-      await hydrateUserStateFromFirestore(fbUser, resolvedRole, true);
-      setFirebaseUser(fbUser);
-      setCurrentUser(user);
-      setFirebaseRole(resolvedRole);
-      const isAdmin = resolvedRole === 'admin';
-      setIsFirebaseAdmin(isAdmin);
-      setAuthReady(true);
-      return { user, isAdmin };
-    } catch (error) {
-      clearFirebaseSessionState();
-      clearMemoryCollections();
-      setCurrentUser(null);
-      setFirebaseRole(null);
-      setIsFirebaseAdmin(false);
-      await signOut(auth).catch(() => undefined);
-      throw error;
+      const credential = await signInWithEmailAndPassword(auth, trimmedEmail, passwordInput);
+      const fbUser = credential.user;
+      setHydrating(true);
+      try {
+        const { user, firebaseRole: resolvedRole } = await ensureSignedInUserDocuments(fbUser);
+        const isAdmin =
+          resolvedRole === 'admin' ||
+          fbUser.email?.trim().toLowerCase() === ADMIN_EMAIL;
+
+        setFirebaseUser(fbUser);
+        setCurrentUser(user);
+        setFirebaseRole(resolvedRole);
+        setIsFirebaseAdmin(isAdmin);
+        setAuthReady(true);
+
+        try {
+          await hydrateUserStateFromFirestore(fbUser, resolvedRole, true);
+        } catch (hydrateErr) {
+          console.error('[Login Data Hydration Error]', hydrateErr);
+          setHydrationError(
+            formatFirestoreErrorMessage(
+              hydrateErr,
+              'Signed in, but failed to load some portal data.'
+            )
+          );
+        }
+
+        return { user, isAdmin };
+      } catch (profileErr) {
+        console.error('[Login Profile Sync Error]', profileErr);
+        clearFirebaseSessionState();
+        clearMemoryCollections();
+        setCurrentUser(null);
+        setFirebaseRole(null);
+        setIsFirebaseAdmin(false);
+        await signOut(auth).catch(() => undefined);
+        throw profileErr;
+      } finally {
+        setHydrating(false);
+      }
+    } catch (err) {
+      console.error('[Login Error]', err);
+      throw err;
     } finally {
-      setHydrating(false);
+      manualAuthInFlightRef.current = false;
     }
   };
 
@@ -153,39 +203,55 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       throw new Error('Password must be at least 6 characters.');
     }
 
-    const credential = await createUserWithEmailAndPassword(auth, trimmedEmail, data.password);
-    const fbUser = credential.user;
-
+    manualAuthInFlightRef.current = true;
     try {
-      await updateProfile(fbUser, { displayName: trimmedName });
-    } catch {
-      // Non-fatal
-    }
+      const credential = await createUserWithEmailAndPassword(auth, trimmedEmail, data.password);
+      const fbUser = credential.user;
 
-    setHydrating(true);
-    try {
-      const { user, firebaseRole: resolvedRole } = await ensureSignedInUserDocuments(
-        fbUser,
-        'APPLICANT',
-        { fullName: trimmedName, phone: trimmedPhone }
-      );
-      await hydrateUserStateFromFirestore(fbUser, resolvedRole, true);
-      setFirebaseUser(fbUser);
-      setCurrentUser(user);
-      setFirebaseRole(resolvedRole);
-      setIsFirebaseAdmin(false);
-      setAuthReady(true);
-      return user;
-    } catch (error) {
-      clearFirebaseSessionState();
-      clearMemoryCollections();
-      setCurrentUser(null);
-      setFirebaseRole(null);
-      setIsFirebaseAdmin(false);
-      await signOut(auth).catch(() => undefined);
-      throw error;
+      try {
+        await updateProfile(fbUser, { displayName: trimmedName });
+      } catch (profileUpdateErr) {
+        console.error('[Update DisplayName Warning]', profileUpdateErr);
+      }
+
+      setHydrating(true);
+      try {
+        const { user, firebaseRole: resolvedRole } = await ensureSignedInUserDocuments(
+          fbUser,
+          'APPLICANT',
+          { fullName: trimmedName, phone: trimmedPhone }
+        );
+
+        setFirebaseUser(fbUser);
+        setCurrentUser(user);
+        setFirebaseRole(resolvedRole);
+        setIsFirebaseAdmin(resolvedRole === 'admin');
+        setAuthReady(true);
+
+        try {
+          await hydrateUserStateFromFirestore(fbUser, resolvedRole, true);
+        } catch (hydrateErr) {
+          console.error('[Register Data Hydration Warning]', hydrateErr);
+        }
+
+        return user;
+      } catch (profileErr) {
+        console.error('[Register Student Document Error]', profileErr);
+        clearFirebaseSessionState();
+        clearMemoryCollections();
+        setCurrentUser(null);
+        setFirebaseRole(null);
+        setIsFirebaseAdmin(false);
+        await signOut(auth).catch(() => undefined);
+        throw profileErr;
+      } finally {
+        setHydrating(false);
+      }
+    } catch (err) {
+      console.error('[Register Error]', err);
+      throw err;
     } finally {
-      setHydrating(false);
+      manualAuthInFlightRef.current = false;
     }
   };
 
@@ -194,7 +260,12 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     if (!trimmedEmail) {
       throw new Error('Please enter your email address to receive password reset instructions.');
     }
-    await sendPasswordResetEmail(auth, trimmedEmail);
+    try {
+      await sendPasswordResetEmail(auth, trimmedEmail);
+    } catch (err) {
+      console.error('[Password Reset Error]', err);
+      throw err;
+    }
   };
 
   const signOutFirebase = async (): Promise<void> => {
@@ -205,7 +276,9 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     setCurrentUser(null);
     setFirebaseRole(null);
     setIsFirebaseAdmin(false);
-    await hydratePublicCatalogFromFirestore(false, true).catch(() => undefined);
+    void hydratePublicCatalogFromFirestore(false, true).catch((err) => {
+      console.error('[SignOut Catalog Hydration Error]', err);
+    });
   };
 
   const refreshCloudState = useCallback(async () => {

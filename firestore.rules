@@ -18,12 +18,13 @@ service cloud.firestore {
     function existing() {
       return resource != null ? resource.data : {
         'uid': '',
+        'userId': '',
         'studentId': '',
         'applicantId': '',
         'applicationId': '',
         'status': '',
         'isPublished': false,
-        'role': 'student',
+        'role': 'applicant',
         'isActive': true
       };
     }
@@ -92,7 +93,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
         && optString(data, 'phone', 32)
-        && data.role in ['student', 'admin']
+        && data.role in ['applicant', 'student', 'admin']
         && data.isActive is bool
         && optString(data, 'photoUrl', 500)
         && optBool(data, 'isDemo')
@@ -124,7 +125,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && isValidId(data.uid)
         && isValidId(data.userId)
-        && data.role in ['student', 'admin']
+        && data.role in ['applicant', 'student', 'admin']
         && optString(data, 'email', 180)
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
         && optString(data, 'phone', 32)
@@ -218,11 +219,11 @@ service cloud.firestore {
 
     function isValidApplication(data) {
       return data.keys().hasAll([
-        'id', 'uid', 'studentId', 'applicantId', 'cycleId', 'courseId',
+        'id', 'uid', 'userId', 'studentId', 'applicantId', 'cycleId', 'courseId',
         'programId', 'applicationNo', 'status', 'eligibilityStatus', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'id', 'uid', 'studentId', 'applicantId', 'cycleId', 'courseId',
+        'id', 'uid', 'userId', 'studentId', 'applicantId', 'cycleId', 'courseId',
         'programId', 'unitId', 'zone', 'applicationNo', 'status', 'eligibilityStatus',
         'documentsAutoAttached', 'rejectionReason', 'exceptionReasons',
         'submittedAt', 'appCreatedAt', 'appUpdatedAt', 'formSnapshot', 'isDemo',
@@ -230,6 +231,7 @@ service cloud.firestore {
       ])
       && isValidId(data.id)
       && isValidId(data.uid)
+      && isValidId(data.userId)
       && isValidId(data.studentId)
       && isValidId(data.applicantId)
       && isValidId(data.cycleId)
@@ -258,17 +260,18 @@ service cloud.firestore {
 
     function isValidPayment(data) {
       return data.keys().hasAll([
-        'id', 'uid', 'studentId', 'applicantId', 'applicationId',
+        'id', 'uid', 'userId', 'studentId', 'applicantId', 'applicationId',
         'amount', 'status', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'id', 'uid', 'studentId', 'applicantId', 'applicationId', 'courseId',
+        'id', 'uid', 'userId', 'studentId', 'applicantId', 'applicationId', 'courseId',
         'invoiceNo', 'amount', 'method', 'transactionId', 'status',
         'paidAt', 'failureReason', 'attempts', 'payCreatedAt', 'payUpdatedAt',
         'isDemo', 'createdAt', 'updatedAt'
       ])
       && isValidId(data.id)
       && isValidId(data.uid)
+      && isValidId(data.userId)
       && isValidId(data.studentId)
       && isValidId(data.applicantId)
       && isValidId(data.applicationId)
@@ -333,11 +336,11 @@ service cloud.firestore {
 
     function isValidDocumentRecord(data) {
       return data.keys().hasAll([
-        'id', 'uid', 'studentId', 'applicantId', 'applicationId', 'docType',
+        'id', 'uid', 'userId', 'studentId', 'applicantId', 'applicationId', 'docType',
         'fileName', 'mimeType', 'sizeBytes', 'verificationStatus', 'uploadedAt', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'id', 'uid', 'studentId', 'applicantId', 'applicationId', 'docType',
+        'id', 'uid', 'userId', 'studentId', 'applicantId', 'applicationId', 'docType',
         'fileName', 'mimeType', 'sizeBytes', 'fileHash', 'previewDataUrl',
         'width', 'height', 'humanPresencePassed', 'reusedFromProfile',
         'verificationStatus', 'verificationNote', 'rejectionReason', 'uploadedAt',
@@ -345,6 +348,7 @@ service cloud.firestore {
       ])
       && isValidId(data.id)
       && isValidId(data.uid)
+      && isValidId(data.userId)
       && isValidId(data.studentId)
       && isValidId(data.applicantId)
       && isValidId(data.applicationId)
@@ -629,26 +633,27 @@ service cloud.firestore {
 
     // === Admin Role Directory ===
     match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin());
-      allow list: if request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin();
-      allow create, update: if isSignedIn()
-        && (
-          request.auth.token.email == 'nayeem.ahammed01@gmail.com' ||
-          request.auth.uid == userId ||
-          isAdmin()
-        )
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
         && isValidId(userId)
         && isValidAdminMarker(incoming())
         && incoming().userId == userId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow delete: if (request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin()) && isValidId(userId);
+      allow update: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminMarker(incoming())
+        && incoming().userId == userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
     // === Users Collection ===
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin());
-      allow list: if request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
       allow create: if isSignedIn()
         && isValidId(userId)
         && isValidPortalUser(incoming())
@@ -656,9 +661,8 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          request.auth.token.email == 'nayeem.ahammed01@gmail.com' ||
           isAdmin() ||
-          (isOwner(userId) && (incoming().role == 'student' || incoming().role == 'admin') && incoming().isActive == true)
+          (isOwner(userId) && (incoming().role == 'applicant' || incoming().role == 'student') && incoming().isActive == true)
         );
       allow update: if isSignedIn()
         && isValidId(userId)
@@ -668,22 +672,25 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          request.auth.token.email == 'nayeem.ahammed01@gmail.com' ||
           isAdmin() ||
           (
             isOwner(userId)
-            && (incoming().role == existing().role || incoming().role == 'student' || incoming().role == 'admin')
+            && (incoming().role == existing().role || incoming().role in ['applicant', 'student'])
             && incoming().isActive == existing().isActive
             && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'photoUrl', 'role', 'updatedAt'])
           )
         );
-      allow delete: if (request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin()) && isValidId(userId);
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
     // === Students Collection ===
     match /students/{studentId} {
-      allow get: if isValidId(studentId) && (request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
-      allow list: if request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow get: if isValidId(studentId) && (
+        isAdmin() ||
+        isOwner(studentId) ||
+        (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid))
+      );
+      allow list: if isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid));
       allow create: if isSignedIn()
         && isValidId(studentId)
         && isValidStudent(incoming())
@@ -691,11 +698,12 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          request.auth.token.email == 'nayeem.ahammed01@gmail.com' ||
           isAdmin() ||
           (
-            incoming().uid == request.auth.uid
-            && (incoming().role == 'student' || incoming().role == 'admin')
+            isOwner(studentId)
+            && incoming().uid == request.auth.uid
+            && incoming().userId == request.auth.uid
+            && (incoming().role == 'applicant' || incoming().role == 'student')
             && !('academicVerified' in incoming() && incoming().academicVerified == true)
           )
         );
@@ -708,11 +716,10 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          request.auth.token.email == 'nayeem.ahammed01@gmail.com' ||
           isAdmin() ||
           (
-            existing().uid == request.auth.uid
-            && (incoming().role == existing().role || incoming().role == 'student' || incoming().role == 'admin')
+            (existing().userId == request.auth.uid || existing().uid == request.auth.uid)
+            && (incoming().role == existing().role || incoming().role in ['applicant', 'student'])
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'phone', 'dateOfBirth', 'gender', 'nationality', 'religion', 'bloodGroup',
               'guardianName', 'fatherName', 'motherName', 'guardianPhone', 'guardianOccupation',
@@ -724,7 +731,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if (request.auth.token.email == 'nayeem.ahammed01@gmail.com' || isAdmin()) && isValidId(studentId);
+      allow delete: if isAdmin() && isValidId(studentId);
     }
 
     // === Courses Collection (Admission Units) ===
@@ -747,8 +754,8 @@ service cloud.firestore {
 
     // === Applications Collection ===
     match /applications/{applicationId} {
-      allow get: if isValidId(applicationId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow get: if isValidId(applicationId) && (isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid)));
+      allow list: if isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid));
       allow create: if isSignedIn()
         && isValidId(applicationId)
         && isValidApplication(incoming())
@@ -760,8 +767,9 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            incoming().uid == request.auth.uid
-            && getAfter(/databases/$(database)/documents/students/$(incoming().studentId)).data.uid == request.auth.uid
+            incoming().userId == request.auth.uid
+            && incoming().uid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/students/$(incoming().studentId)).data.userId == request.auth.uid
             && incoming().status in ['DRAFT', 'SUBMITTED']
           )
         );
@@ -770,6 +778,7 @@ service cloud.firestore {
         && isValidApplication(incoming())
         && incoming().id == existing().id
         && incoming().uid == existing().uid
+        && incoming().userId == existing().userId
         && incoming().studentId == existing().studentId
         && incoming().applicantId == existing().applicantId
         && incoming().cycleId == existing().cycleId
@@ -778,7 +787,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            existing().uid == request.auth.uid
+            existing().userId == request.auth.uid
             && !isTerminalApplicationStatus(existing().status)
             && (
               (
@@ -825,8 +834,8 @@ service cloud.firestore {
 
     // === Payments Collection ===
     match /payments/{paymentId} {
-      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid)));
+      allow list: if isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid));
       allow create: if isSignedIn()
         && isValidId(paymentId)
         && isValidPayment(incoming())
@@ -837,8 +846,9 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            incoming().uid == request.auth.uid
-            && getAfter(/databases/$(database)/documents/applications/$(incoming().applicationId)).data.uid == request.auth.uid
+            incoming().userId == request.auth.uid
+            && incoming().uid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/applications/$(incoming().applicationId)).data.userId == request.auth.uid
           )
         );
       allow update: if isSignedIn()
@@ -846,6 +856,7 @@ service cloud.firestore {
         && isValidPayment(incoming())
         && incoming().id == existing().id
         && incoming().uid == existing().uid
+        && incoming().userId == existing().userId
         && incoming().studentId == existing().studentId
         && incoming().applicantId == existing().applicantId
         && incoming().applicationId == existing().applicationId
@@ -855,7 +866,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            existing().uid == request.auth.uid
+            existing().userId == request.auth.uid
             && existing().status != 'PAID'
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'amount', 'method', 'transactionId', 'status', 'paidAt',
@@ -868,8 +879,8 @@ service cloud.firestore {
 
     // === Documents Collection ===
     match /documents/{docId} {
-      allow get: if isValidId(docId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow get: if isValidId(docId) && (isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid)));
+      allow list: if isAdmin() || (isSignedIn() && (existing().userId == request.auth.uid || existing().uid == request.auth.uid));
       allow create: if isSignedIn()
         && isValidId(docId)
         && isValidDocumentRecord(incoming())
@@ -880,8 +891,9 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            incoming().uid == request.auth.uid
-            && getAfter(/databases/$(database)/documents/applications/$(incoming().applicationId)).data.uid == request.auth.uid
+            incoming().userId == request.auth.uid
+            && incoming().uid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/applications/$(incoming().applicationId)).data.userId == request.auth.uid
             && incoming().verificationStatus in ['PENDING', 'VERIFIED', 'FAILED']
           )
         );
@@ -890,6 +902,7 @@ service cloud.firestore {
         && isValidDocumentRecord(incoming())
         && incoming().id == existing().id
         && incoming().uid == existing().uid
+        && incoming().userId == existing().userId
         && incoming().studentId == existing().studentId
         && incoming().applicantId == existing().applicantId
         && incoming().applicationId == existing().applicationId
@@ -899,7 +912,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            existing().uid == request.auth.uid
+            existing().userId == request.auth.uid
             && incoming().verificationStatus in ['PENDING', 'VERIFIED', 'FAILED']
             && !isTerminalApplicationStatus(
               get(/databases/$(database)/documents/applications/$(existing().applicationId)).data.status
@@ -915,7 +928,7 @@ service cloud.firestore {
         isAdmin() ||
         (
           isSignedIn()
-          && existing().uid == request.auth.uid
+          && existing().userId == request.auth.uid
           && !isTerminalApplicationStatus(
             get(/databases/$(database)/documents/applications/$(existing().applicationId)).data.status
           )

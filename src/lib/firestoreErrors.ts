@@ -11,6 +11,7 @@ export enum OperationType {
 
 export interface FirestoreErrorInfo {
   error: string;
+  code?: string;
   operationType: OperationType;
   path: string | null;
   authInfo: {
@@ -32,8 +33,13 @@ export function handleFirestoreError(
   path: string | null
 ): never {
   const currentUser = auth.currentUser;
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code: unknown }).code || '')
+      : undefined;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
+    ...(code ? { code } : {}),
     authInfo: {
       userId: currentUser?.uid,
       email: currentUser?.email,
@@ -49,7 +55,7 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.error('Firestore Error:', errInfo, error);
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -66,21 +72,32 @@ export function formatFirestoreErrorMessage(
     return `${raw} Daily free-tier Firestore quota resets at midnight Pacific.`;
   }
 
+  const directCode =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code: unknown }).code || '')
+      : '';
+
   try {
     const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
     if (parsed && typeof parsed.error === 'string') {
-      if (parsed.error.toLowerCase().includes('permission')) {
-        return `Permission denied while trying to ${parsed.operationType ?? 'access'} ${parsed.path ?? 'cloud data'}. Please make sure you are signed in with the right account.`;
+      const resolvedCode =
+        parsed.code ||
+        (parsed.error.toLowerCase().includes('permission') ? 'permission-denied' : '');
+      if (resolvedCode === 'permission-denied' || parsed.error.toLowerCase().includes('permission')) {
+        return `[permission-denied] Permission denied while trying to ${parsed.operationType ?? 'access'} ${parsed.path ?? 'Firestore'}. Ensure the latest firestore.rules are published.`;
       }
       if (parsed.error.includes('Quota exceeded')) {
         return 'Daily Firestore free-tier quota exceeded. Quota resets at midnight Pacific.';
       }
-      return `Cloud sync failed (${parsed.path ?? 'Firestore'}): ${parsed.error}`;
+      const prefix = resolvedCode ? `[${resolvedCode}] ` : '';
+      return `${prefix}Cloud sync failed (${parsed.path ?? 'Firestore'}): ${parsed.error}`;
     }
   } catch {
     // Not a JSON FirestoreErrorInfo payload
   }
 
+  if (directCode) {
+    return `[${directCode}] ${raw || fallback}`;
+  }
   return raw || fallback;
 }
-

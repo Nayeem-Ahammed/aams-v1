@@ -1,34 +1,36 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import baseConfig from '../firebase-applet-config.json';
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
+import { getAuth, type Auth } from 'firebase/auth';
+import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import firebaseConfigJson from '../firebase-applet-config.json';
 
-const clientEnv = (import.meta as { env?: Record<string, string> }).env || {};
+export const firebaseConfig = firebaseConfigJson;
 
-export const firebaseConfig = {
-  apiKey:
-    clientEnv.VITE_FIREBASE_API_KEY ||
-    baseConfig.apiKey ||
-    'AIzaSyDemoPlaceholderForAppConfiguration',
-  authDomain: clientEnv.VITE_FIREBASE_AUTH_DOMAIN || baseConfig.authDomain || '',
-  projectId:
-    clientEnv.VITE_FIREBASE_PROJECT_ID ||
-    baseConfig.projectId ||
-    'demo-aams-project',
-  storageBucket: clientEnv.VITE_FIREBASE_STORAGE_BUCKET || baseConfig.storageBucket || '',
-  messagingSenderId: clientEnv.VITE_FIREBASE_MESSAGING_SENDER_ID || baseConfig.messagingSenderId || '',
-  appId: clientEnv.VITE_FIREBASE_APP_ID || baseConfig.appId || '',
-  measurementId: clientEnv.VITE_FIREBASE_MEASUREMENT_ID || baseConfig.measurementId || '',
-};
+let appInstance: FirebaseApp;
+let dbInstance: Firestore;
+let authInstance: Auth;
+let initialized = false;
+let initErrorMessage: string | null = null;
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+try {
+  appInstance = getApps().length ? getApp() : initializeApp(firebaseConfig);
+  dbInstance = getFirestore(appInstance);
+  authInstance = getAuth(appInstance);
+  initialized = Boolean(appInstance && dbInstance && authInstance && firebaseConfig.projectId);
+} catch (err) {
+  initErrorMessage = err instanceof Error ? err.message : String(err);
+  console.error('[Firebase Init Error]', err);
+  throw err;
+}
 
-// Connected to the default Firestore database
-export const db = getFirestore(app);
-export const auth = getAuth(app);
+export const app = appInstance;
+export const db = dbInstance;
+export const auth = authInstance;
+export const firebaseInitialized = initialized;
+export const firebaseInitError = initErrorMessage;
 
 export function isFirebaseConfigured(): boolean {
   return (
+    firebaseInitialized &&
     Boolean(firebaseConfig.projectId) &&
     firebaseConfig.projectId !== 'demo-aams-project' &&
     Boolean(firebaseConfig.apiKey) &&
@@ -43,6 +45,7 @@ export async function testConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    console.error('[Firestore Connection Check Error]', error);
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');
     }
@@ -52,4 +55,3 @@ export async function testConnection(): Promise<void> {
 if (typeof window !== 'undefined' && import.meta.env?.MODE !== 'test') {
   void testConnection();
 }
-

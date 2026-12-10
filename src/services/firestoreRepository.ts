@@ -42,7 +42,7 @@ import type {
 import { auth, db } from '../firebase';
 import { handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 
-export type FirebasePortalRole = 'student' | 'admin';
+export type FirebasePortalRole = 'applicant' | 'student' | 'admin';
 
 export interface LegacyImportStatus {
   completed: boolean;
@@ -182,7 +182,9 @@ export function toAppRole(role: FirebasePortalRole | string | undefined): UserRo
 }
 
 export function toFirebaseRole(role: UserRole | string | undefined): FirebasePortalRole {
-  return role === 'ADMIN' || role === 'admin' ? 'admin' : 'student';
+  if (role === 'ADMIN' || role === 'admin') return 'admin';
+  if (role === 'student') return 'student';
+  return 'applicant';
 }
 
 export async function isFirebaseAdminUser(firebaseUser: FirebaseUser | null): Promise<boolean> {
@@ -369,7 +371,7 @@ export async function ensureSignedInUserDocuments(
           })()
       : isAdmin
         ? 'admin'
-        : 'student';
+        : 'applicant';
 
   const userRef = doc(db, 'users', uid);
   const userPath = `users/${uid}`;
@@ -380,6 +382,7 @@ export async function ensureSignedInUserDocuments(
       existingUserData = snap.data() as Record<string, unknown>;
     }
   } catch (error) {
+    console.error('[Firestore Read Error]', userPath, error);
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
@@ -387,42 +390,53 @@ export async function ensureSignedInUserDocuments(
     throw new Error('This account is deactivated. Contact the admission office.');
   }
 
-  // Check if user already has a student doc
+  // Check students/{uid} directly first (and do not block login if missing — create it below)
+  const studentRef = doc(db, 'students', uid);
+  const studentPath = `students/${uid}`;
   let existingStudentDoc: { id: string; data: Record<string, unknown> } | null = null;
   try {
-    const stuQuery = query(
-      collection(db, 'students'),
-      where('uid', '==', uid),
-      limit(5)
-    );
-    const stuSnap = await getDocs(stuQuery);
-    if (!stuSnap.empty) {
-      const first = stuSnap.docs[0];
+    const directStudentSnap = await getDoc(studentRef);
+    if (directStudentSnap.exists()) {
       existingStudentDoc = {
-        id: first.id,
-        data: first.data() as Record<string, unknown>,
+        id: directStudentSnap.id,
+        data: directStudentSnap.data() as Record<string, unknown>,
       };
+    } else {
+      const stuQuery = query(
+        collection(db, 'students'),
+        where('userId', '==', uid),
+        limit(1)
+      );
+      const stuSnap = await getDocs(stuQuery);
+      if (!stuSnap.empty) {
+        const first = stuSnap.docs[0];
+        existingStudentDoc = {
+          id: first.id,
+          data: first.data() as Record<string, unknown>,
+        };
+      }
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'students');
+    console.error('[Firestore Read Error]', studentPath, error);
+    handleFirestoreError(error, OperationType.GET, studentPath);
   }
 
   const email = clampString(firebaseUser.email.toLowerCase(), 180) ?? `${uid}@firebase.local`;
   const displayName =
     clampString(initialProfile?.fullName, 120) ||
+    clampString(existingStudentDoc?.data?.fullName, 120) ||
     clampString(existingUserData?.fullName, 120) ||
     clampString(firebaseUser.displayName, 120) ||
     clampString(email.split('@')[0], 120) ||
     'Portal User';
   const phone =
-    clampString(initialProfile?.phone, 32) ||
-    clampString(existingUserData?.phone, 32) ||
-    clampString(firebaseUser.phoneNumber, 32) ||
-    '01700000000';
+    clampString(initialProfile?.phone, 32) ??
+    clampString(existingStudentDoc?.data?.phone, 32) ??
+    clampString(existingUserData?.phone, 32) ??
+    clampString(firebaseUser.phoneNumber, 32) ??
+    '';
   const photoUrl = clampString(firebaseUser.photoURL, 500);
-  const studentId =
-    existingStudentDoc?.id ||
-    sanitizeId(String(existingUserData?.studentId || ''), uid);
+  const studentId = existingStudentDoc?.id || uid;
 
   const ops: Parameters<typeof commitWriteBatches>[0] = [];
 
@@ -433,7 +447,7 @@ export async function ensureSignedInUserDocuments(
       studentId,
       email,
       fullName: displayName,
-      phone,
+      ...(phone ? { phone } : {}),
       role: effectiveFirebaseRole,
       isActive: true,
       ...(photoUrl ? { photoUrl } : {}),
@@ -453,6 +467,7 @@ export async function ensureSignedInUserDocuments(
     getCollectionSnapshotMap('users').set(uid, existingUserData);
     const updatePayload: Record<string, unknown> = {};
     if (existingUserData.fullName !== displayName) updatePayload.fullName = displayName;
+    if (phone && existingUserData.phone !== phone) updatePayload.phone = phone;
     if (photoUrl && existingUserData.photoUrl !== photoUrl) updatePayload.photoUrl = photoUrl;
     if (Object.keys(updatePayload).length > 0) {
       ops.push({
@@ -508,13 +523,20 @@ export async function ensureSignedInUserDocuments(
         },
         { merge: true }
       );
-    } catch {
-      // ignore
+    } catch (error) {
+      console.error('[Admin Marker Error]', error);
     }
-    await ensureAdminCatalogSeeded(firebaseUser);
+    try {
+      await ensureAdminCatalogSeeded(firebaseUser);
+    } catch (error) {
+      console.error('[Admin Catalog Seed Error]', error);
+    }
   }
 
-  const createdAtIso = timestampToIso(existingUserData?.createdAt) || new Date().toISOString();
+  const createdAtIso =
+    timestampToIso(existingStudentDoc?.data?.createdAt) ||
+    timestampToIso(existingUserData?.createdAt) ||
+    new Date().toISOString();
   const user: User = {
     id: uid,
     email,
@@ -541,10 +563,16 @@ function timestampToIso(val: unknown): string {
   if (!val) return '';
   if (typeof val === 'string') return val;
   if (val instanceof Date) return val.toISOString();
-  if (typeof val === 'object' && val !== null && 'toDate' in val) {
-    const fn = (val as { toDate?: () => Date }).toDate;
-    if (typeof fn === 'function') {
-      return fn().toISOString();
+  if (typeof val === 'object' && val !== null) {
+    const obj = val as { toDate?: () => Date; toMillis?: () => number; seconds?: number };
+    if (typeof obj.toDate === 'function') {
+      return obj.toDate().toISOString();
+    }
+    if (typeof obj.toMillis === 'function') {
+      return new Date(obj.toMillis()).toISOString();
+    }
+    if (typeof obj.seconds === 'number') {
+      return new Date(obj.seconds * 1000).toISOString();
     }
   }
   return '';
@@ -1013,6 +1041,36 @@ export async function hydratePublicCatalogFromFirestore(
   return publicCatalogPromise;
 }
 
+async function listOwnedCollectionDocs(
+  collectionName: string,
+  uid: string,
+  maxLimit: number
+) {
+  try {
+    return await getDocs(
+      query(collection(db, collectionName), where('userId', '==', uid), limit(maxLimit))
+    );
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code: unknown }).code || '')
+        : '';
+    if (code === 'permission-denied' || code === 'firestore/permission-denied') {
+      console.warn(
+        `[Firestore Rules Compatibility] Query by userId on "${collectionName}" was denied; falling back to uid query. Remember to publish the updated firestore.rules in Firebase Console.`
+      );
+      try {
+        return await getDocs(
+          query(collection(db, collectionName), where('uid', '==', uid), limit(maxLimit))
+        );
+      } catch (fallbackErr) {
+        return handleFirestoreError(fallbackErr, OperationType.LIST, collectionName);
+      }
+    }
+    return handleFirestoreError(err, OperationType.LIST, collectionName);
+  }
+}
+
 export async function hydrateUserStateFromFirestore(
   firebaseUser: FirebaseUser,
   role: FirebasePortalRole,
@@ -1035,7 +1093,7 @@ export async function hydrateUserStateFromFirestore(
       if (!isAdmin) {
         const [
           userSnap,
-          studentsSnap,
+          studentSnap,
           appsSnap,
           paymentsSnap,
           docsSnap,
@@ -1048,18 +1106,12 @@ export async function hydrateUserStateFromFirestore(
           getDoc(doc(db, 'users', uid)).catch((e) =>
             handleFirestoreError(e, OperationType.GET, `users/${uid}`)
           ),
-          getDocs(query(collection(db, 'students'), where('uid', '==', uid), limit(10))).catch(
-            (e) => handleFirestoreError(e, OperationType.LIST, 'students')
+          getDoc(doc(db, 'students', uid)).catch((e) =>
+            handleFirestoreError(e, OperationType.GET, `students/${uid}`)
           ),
-          getDocs(
-            query(collection(db, 'applications'), where('uid', '==', uid), limit(50))
-          ).catch((e) => handleFirestoreError(e, OperationType.LIST, 'applications')),
-          getDocs(query(collection(db, 'payments'), where('uid', '==', uid), limit(100))).catch(
-            (e) => handleFirestoreError(e, OperationType.LIST, 'payments')
-          ),
-          getDocs(query(collection(db, 'documents'), where('uid', '==', uid), limit(100))).catch(
-            (e) => handleFirestoreError(e, OperationType.LIST, 'documents')
-          ),
+          listOwnedCollectionDocs('applications', uid, 50),
+          listOwnedCollectionDocs('payments', uid, 100),
+          listOwnedCollectionDocs('documents', uid, 100),
           getDocs(query(collection(db, 'admitCards'), where('uid', '==', uid), limit(50))).catch(
             (e) => handleFirestoreError(e, OperationType.LIST, 'admitCards')
           ),
@@ -1100,13 +1152,13 @@ export async function hydrateUserStateFromFirestore(
         const records: AcademicRecord[] = [];
         const studentsMap = getCollectionSnapshotMap('students');
         studentsMap.clear();
-        studentsSnap.forEach((d) => {
-          const raw = d.data() as Record<string, unknown>;
-          studentsMap.set(d.id, raw);
-          applicants.push(studentDocToApplicant(d.id, raw));
-          const rec = studentDocToAcademicRecord(d.id, raw);
+        if (studentSnap.exists()) {
+          const raw = studentSnap.data() as Record<string, unknown>;
+          studentsMap.set(studentSnap.id, raw);
+          applicants.push(studentDocToApplicant(studentSnap.id, raw));
+          const rec = studentDocToAcademicRecord(studentSnap.id, raw);
           if (rec) records.push(rec);
-        });
+        }
 
         const applications: Application[] = [];
         const appsMap = getCollectionSnapshotMap('applications');
@@ -1437,11 +1489,14 @@ export function buildStudentPayload(
   const id = sanitizeId(applicant.id, 'stu');
   const userId = sanitizeId(applicant.userId, String(existingRemote?.userId ?? 'user'));
   const uid = sanitizeId(String(existingRemote?.uid ?? userId), userId);
-  const role: FirebasePortalRole = existingRemote?.role === 'admin'
-    ? 'admin'
-    : existingRemote?.role === 'student'
-      ? 'student'
-      : toFirebaseRole(user?.role);
+  const role: FirebasePortalRole =
+    existingRemote?.role === 'admin'
+      ? 'admin'
+      : existingRemote?.role === 'student'
+        ? 'student'
+        : existingRemote?.role === 'applicant'
+          ? 'applicant'
+          : toFirebaseRole(user?.role);
 
   const email =
     clampString(existingRemote?.email, 180) ?? clampString(user?.email, 180);
@@ -1612,11 +1667,12 @@ export function buildApplicationPayload(
   const studentId = sanitizeId(app.applicantId, 'stu');
   const courseId = sanitizeId(app.programId, 'prog');
   const unitId = sanitizeId(app.unitId || app.programId, courseId);
-  const resolvedUid = sanitizeId(String(existingRemote?.uid ?? uid), uid);
+  const resolvedUid = sanitizeId(String(existingRemote?.userId ?? existingRemote?.uid ?? uid), uid);
 
   return stripUndefinedDeep({
     id,
     uid: resolvedUid,
+    userId: resolvedUid,
     studentId,
     applicantId: studentId,
     cycleId: sanitizeId(app.cycleId, 'cyc_2026_2027'),
@@ -1662,7 +1718,7 @@ export function buildPaymentPayload(
 ): Record<string, unknown> {
   const id = sanitizeId(payment.id, 'pay');
   const studentId = sanitizeId(payment.applicantId, 'stu');
-  const resolvedUid = sanitizeId(String(existingRemote?.uid ?? uid), uid);
+  const resolvedUid = sanitizeId(String(existingRemote?.userId ?? existingRemote?.uid ?? uid), uid);
   const resolvedCourseId = courseId
     ? sanitizeId(courseId, '')
     : clampString(existingRemote?.courseId, 128);
@@ -1670,6 +1726,7 @@ export function buildPaymentPayload(
   return stripUndefinedDeep({
     id,
     uid: resolvedUid,
+    userId: resolvedUid,
     studentId,
     applicantId: studentId,
     applicationId: sanitizeId(payment.applicationId, 'app'),
@@ -1705,13 +1762,14 @@ export function buildDocumentPayload(
 ): Record<string, unknown> {
   const id = sanitizeId(docItem.id, 'doc');
   const studentId = sanitizeId(docItem.applicantId, 'stu');
-  const resolvedUid = sanitizeId(String(existingRemote?.uid ?? uid), uid);
+  const resolvedUid = sanitizeId(String(existingRemote?.userId ?? existingRemote?.uid ?? uid), uid);
   const safeMime = docItem.mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
   const preview = clampDataUrl(docItem.previewDataUrl, 350000);
 
   return stripUndefinedDeep({
     id,
     uid: resolvedUid,
+    userId: resolvedUid,
     studentId,
     applicantId: studentId,
     applicationId: sanitizeId(docItem.applicationId, 'app'),
@@ -2285,7 +2343,9 @@ export async function persistCollectionsDeltaToFirestore(
     ['rejectionReason', 'exceptionReasons', 'submittedAt', 'documentsAutoAttached', 'formSnapshot'],
     (app, remote) => {
       if (isAdmin) return true;
-      const targetUid = app ? resolveUidForApplicant(app.applicantId) : String(remote?.uid ?? '');
+      const targetUid = app
+        ? resolveUidForApplicant(app.applicantId)
+        : String(remote?.userId ?? remote?.uid ?? '');
       return targetUid === authUid;
     }
   );
@@ -2303,7 +2363,9 @@ export async function persistCollectionsDeltaToFirestore(
     ['failureReason', 'invoiceNo', 'attempts'],
     (pay, remote) => {
       if (isAdmin) return true;
-      const targetUid = pay ? resolveUidForApplicant(pay.applicantId) : String(remote?.uid ?? '');
+      const targetUid = pay
+        ? resolveUidForApplicant(pay.applicantId)
+        : String(remote?.userId ?? remote?.uid ?? '');
       return targetUid === authUid;
     }
   );
@@ -2318,7 +2380,7 @@ export async function persistCollectionsDeltaToFirestore(
       if (isAdmin) return true;
       const targetUid = docItem
         ? resolveUidForApplicant(docItem.applicantId)
-        : String(remote?.uid ?? '');
+        : String(remote?.userId ?? remote?.uid ?? '');
       return targetUid === authUid;
     }
   );

@@ -244,7 +244,7 @@ export function createAuthRouter(repos: ServerRepositories, appEnv: AppEnv): Rou
           throw unauthorized('Unrecognized Firebase signing key.', 'INVALID_FIREBASE_TOKEN');
         }
 
-        const targetProjectId = process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId;
+        const targetProjectId = firebaseConfig.projectId;
         if (!targetProjectId) {
           throw unauthorized('Firebase project ID is not configured.', 'FIREBASE_NOT_CONFIGURED');
         }

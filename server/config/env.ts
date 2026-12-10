@@ -54,7 +54,38 @@ function getRuntimeDevSecret(): string {
 }
 
 export function loadEnv(rawEnv: Record<string, string | undefined> = process.env): AppEnv {
-  const parsed = envSchema.parse(rawEnv);
+  const normalizedEnv: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(rawEnv)) {
+    const trimmed = typeof value === 'string' ? value.trim() : value;
+    normalizedEnv[key] =
+      trimmed === '' || trimmed === 'undefined' || trimmed === 'null'
+        ? undefined
+        : trimmed;
+  }
+  const rawDefaultAppPort = normalizedEnv.DEFAULT_APP_PORT;
+  const rawNginxPort = normalizedEnv.NGINX_PORT;
+  if (
+    rawDefaultAppPort ||
+    (rawNginxPort && normalizedEnv.PORT === rawNginxPort)
+  ) {
+    normalizedEnv.PORT = rawDefaultAppPort || '3000';
+  }
+
+  let result = envSchema.safeParse(normalizedEnv);
+  if (!result.success) {
+    const fallbackEnv: Record<string, string | undefined> = { ...normalizedEnv };
+    for (const issue of result.error.issues) {
+      const key = issue.path[0];
+      if (typeof key === 'string' && key in fallbackEnv) {
+        console.warn(
+          `[env] Invalid value for ${key}; falling back to default (${issue.message}).`
+        );
+        delete fallbackEnv[key];
+      }
+    }
+    result = envSchema.safeParse(fallbackEnv);
+  }
+  const parsed = result.success ? result.data : envSchema.parse({});
 
   let jwtSecret = parsed.JWT_SECRET.trim();
   if (!jwtSecret) {
