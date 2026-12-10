@@ -100,10 +100,6 @@ export const authService = {
       return cachedApiUser;
     }
 
-    if (!isInTestLocalMode()) {
-      throw new Error('Please use the email and password form to register or sign in.');
-    }
-
     initializeSeedData();
     await simulatedDelay(180);
 
@@ -172,10 +168,6 @@ export const authService = {
       );
       cachedApiUser = data.user as User;
       return cachedApiUser;
-    }
-
-    if (!isInTestLocalMode()) {
-      throw new Error('Please use the email and password form to sign in.');
     }
 
     initializeSeedData();
@@ -254,12 +246,6 @@ export const authService = {
       } finally {
         clearClientCsrfCache();
       }
-      return;
-    }
-
-    if (!isInTestLocalMode()) {
-      clearFirebaseSessionState();
-      clearMemoryCollections();
       return;
     }
 
